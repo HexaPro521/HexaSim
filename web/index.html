@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HexaSim</title>
+<meta name="description" content="Draw things, connect them and watch them fall, roll and splash. Your files stay on your computer.">
+<link rel="icon" href="icon.png">
+<link rel="modulepreload" href="hexasim.js">
+<link rel="preload" href="hexasim_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+<style>
+  :root { color-scheme: light dark }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1d; color: #e4e4e7; font: 16px system-ui, sans-serif }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none }
+  #note { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center }
+  #note[hidden] { display: none }
+</style>
+</head>
+<body>
+<canvas id="app"></canvas>
+<div id="note" role="status"><img src="icon.png" alt="" width="72" height="72"><span id="text">Loading HexaSim…</span></div>
+<noscript>HexaSim needs JavaScript.</noscript>
+<script type="module">
+  const note = document.getElementById("note"), text = document.getElementById("text");
+  window.hexasimReady = () => { note.hidden = true };
+  window.hexasimFailed = (why) => {
+    note.hidden = false;
+    document.getElementById("app").remove();
+    text.textContent = why;
+  };
+  try {
+    const { default: init } = await import("./hexasim.js");
+    await init({ module_or_path: "hexasim_bg.wasm" });
+  } catch (e) {
+    console.error(e);
+    window.hexasimFailed("HexaSim could not start. Use a current version of Chrome, Edge, Firefox or Safari.");
+  }
+</script>
+</body>
+</html>

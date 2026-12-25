@@ -1,0 +1,425 @@
+//! Moves a scene with the Rapier physics engine. The document stays the truth: every step writes back to it,
+//! and after a change by hand a new `Sim` is made from it.
+
+use crate::geom::{self, Vec2};
+use crate::model::{Body, Document, Drop, Form, Kind, Runs};
+use rapier2d::prelude::*;
+
+/// Seconds in one step.
+pub const STEP: f32 = 1.0 / 120.0;
+/// What moves farther away than this is gone.
+const EDGE: f32 = 3000.0;
+
+/// What the person does while it runs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    /// A body, the held point on it, and where the pointer is.
+    pub hold: Option<(u64, Vec2, Vec2)>,
+    /// -1 for the left arrow key, 1 for the right one.
+    pub turn: f32,
+    pub up: bool,
+}
+
+pub struct Sim {
+    world: PhysicsWorld,
+    bodies: Vec<RigidBodyHandle>,
+    drops: Vec<RigidBodyHandle>,
+    /// Hinges with a motor: their number in the document.
+    motors: Vec<(usize, ImpulseJointHandle)>,
+}
+
+const GROUND: Group = Group::GROUP_1;
+const THINGS: Group = Group::GROUP_2;
+const GHOSTS: Group = Group::GROUP_3;
+const WATER: Group = Group::GROUP_4;
+
+/// Drops push each other within this distance.
+const REACH: f32 = 0.26;
+/// Mass of a drop by the size of its collider, so that a pool weighs as much as water.
+const WET: f32 = 1000.0;
+/// How close drops like to be, how hard they push back, and how much they rub.
+const REST: f32 = 1.2;
+const PUSH: f32 = 70.0;
+const PUSH_NEAR: f32 = 100.0;
+const RUB: f32 = 6.0;
+
+/// Pressure and friction inside the water: double density relaxation (Clavet and others, 2005), as changes of speed.
+fn flow(w: &mut [Drop]) {
+    let cell = |p: Vec2| (p / REACH).floor().as_ivec2();
+    let key = |c: glam::IVec2| ((c.y as i64) << 32) + c.x as i64;
+    let mut order: Vec<(i64, u32)> = w.iter().enumerate().map(|(i, d)| (key(cell(d.p)), i as u32)).collect();
+    order.sort_unstable();
+    let mut pairs = vec![];
+    // Each pair once: the rest of the own cell, the next one, and the three above.
+    let mut above = 0;
+    for (n, &(k, i)) in order.iter().enumerate() {
+        let p = w[i as usize].p;
+        let mut look = |j: u32| {
+            let d = w[j as usize].p - p;
+            let l = d.length();
+            if l < REACH {
+                pairs.push((i as usize, j as usize, if l > 1e-5 { d / l } else { Vec2::Y }, 1.0 - l / REACH));
+            }
+        };
+        order[n + 1..].iter().take_while(|o| o.0 <= k + 1).for_each(|o| look(o.1));
+        let c = cell(p);
+        let from = key(glam::IVec2::new(c.x - 1, c.y + 1));
+        while above < order.len() && order[above].0 < from {
+            above += 1;
+        }
+        order[above..].iter().take_while(|o| o.0 <= from + 2).for_each(|o| look(o.1));
+    }
+    let mut dense = vec![(0f32, 0f32); w.len()];
+    for &(i, j, _, q) in &pairs {
+        for k in [i, j] {
+            dense[k].0 += q * q;
+            dense[k].1 += q * q * q;
+        }
+    }
+    for (i, j, n, q) in pairs {
+        let press = |k: usize| ((dense[k].0 - REST) * PUSH).max(-8.0);
+        let push = (press(i) + press(j)) * q + (dense[i].1 + dense[j].1) * PUSH_NEAR * q * q;
+        let rub = (w[i].v - w[j].v).dot(n) * RUB * q;
+        let v = n * ((push + rub) * STEP / 2.0);
+        w[i].v -= v;
+        w[j].v += v;
+    }
+}
+
+fn shape(b: &Body) -> Option<SharedShape> {
+    Some(match &b.form {
+        Form::Circle { r } => SharedShape::ball(*r),
+        Form::Box { w, h } => SharedShape::cuboid(w / 2.0, h / 2.0),
+        Form::Ground => SharedShape::halfspace(Vector::Y),
+        Form::Poly(o) if geom::convex(o) => SharedShape::convex_polyline(o.clone())?,
+        Form::Poly(o) => {
+            let parts: Vec<_> = geom::triangles(o)
+                .into_iter()
+                .map(|t| t.map(|i| o[i as usize]))
+                .filter(|t| geom::area(t) > 1e-7)
+                .filter_map(|t| Some((Pose::IDENTITY, SharedShape::convex_polyline(t.to_vec())?)))
+                .collect();
+            if parts.is_empty() {
+                return None;
+            }
+            SharedShape::compound(parts)
+        }
+    })
+}
+fn drop_body(d: &Drop, air: f32) -> (RigidBodyBuilder, ColliderBuilder) {
+    (
+        RigidBodyBuilder::dynamic().can_sleep(false).translation(d.p).linvel(d.v).linear_damping(air),
+        // Between each other, drops are moved by `flow`.
+        ColliderBuilder::ball(d.r).density(WET).friction(0.0).friction_combine_rule(CoefficientCombineRule::Min).restitution(0.0).collision_groups(InteractionGroups::new(WATER, GROUND | THINGS, InteractionTestMode::And)),
+    )
+}
+
+impl Sim {
+    pub fn new(d: &Document) -> Sim {
+        let mut world = PhysicsWorld::new();
+        world.gravity = d.gravity;
+        world.integration_parameters.dt = STEP;
+        let bodies: Vec<_> = d
+            .bodies
+            .iter()
+            .map(|b| {
+                let still = b.fixed || b.ground();
+                let r = if still { RigidBodyBuilder::fixed() } else { RigidBodyBuilder::dynamic() };
+                let r = r.translation(b.pos).rotation(b.angle).linvel(b.vel).angvel(b.spin).linear_damping(d.air).angular_damping(d.air).ccd_enabled(!still);
+                let h = world.insert_body(r);
+                if let Some(s) = shape(b) {
+                    let (own, with) = match (b.ground(), b.solid) {
+                        (true, _) => (GROUND, THINGS | GHOSTS | WATER),
+                        (_, true) => (THINGS, GROUND | THINGS | WATER),
+                        _ => (GHOSTS, GROUND),
+                    };
+                    let c = ColliderBuilder::new(s).density(b.density).friction(b.friction).restitution(b.bounce).restitution_combine_rule(CoefficientCombineRule::Max);
+                    world.insert_collider(c.collision_groups(InteractionGroups::new(own, with, InteractionTestMode::And)), Some(h));
+                }
+                h
+            })
+            .collect();
+        let back = world.insert_body(RigidBodyBuilder::fixed());
+        let find = |id: u64| d.bodies.iter().position(|b| b.id == id).map(|i| bodies[i]);
+        let mut motors = vec![];
+        for (i, l) in d.links.iter().enumerate() {
+            let Some(a) = find(l.a) else { continue };
+            let Some(b) = l.b.map_or(Some(back), find) else { continue };
+            // The first body of the joint is the one that the other turns on.
+            let joint: GenericJoint = match &l.kind {
+                Kind::Hinge { .. } => RevoluteJointBuilder::new().local_anchor1(l.pb).local_anchor2(l.pa).contacts_enabled(false).build().into(),
+                Kind::Weld { angle } => FixedJointBuilder::new().local_frame1(Pose::new(l.pb, 0.0)).local_frame2(Pose::new(l.pa, *angle)).contacts_enabled(false).build().into(),
+                Kind::Spring { length, stiffness, damping } => SpringJointBuilder::new(*length, *stiffness, *damping).local_anchor1(l.pb).local_anchor2(l.pa).build().into(),
+                Kind::Rope { length } => RopeJointBuilder::new(*length).local_anchor1(l.pb).local_anchor2(l.pa).build().into(),
+                Kind::Thruster { .. } | Kind::Pen => continue,
+            };
+            let h = world.insert_impulse_joint(b, a, joint);
+            if matches!(l.kind, Kind::Hinge { motor: true, .. }) {
+                motors.push((i, h));
+            }
+        }
+        let drops = d.water.iter().map(|w| drop_body(w, d.air)).map(|(b, c)| world.insert(b, c).0).collect();
+        Sim { world, bodies, drops, motors }
+    }
+
+    /// Goes on by one step. The document must be the one it was made from. Returns false if something
+    /// has left the world and a new `Sim` is needed.
+    pub fn step(&mut self, d: &mut Document, input: &Input) -> bool {
+        // Drops that were added since.
+        for w in &d.water[self.drops.len().min(d.water.len())..] {
+            let (b, c) = drop_body(w, d.air);
+            self.drops.push(self.world.insert(b, c).0);
+        }
+        if !d.water.is_empty() {
+            flow(&mut d.water);
+            for (w, h) in d.water.iter().zip(&self.drops) {
+                self.world.bodies[*h].set_linvel(w.v.clamp_length_max(40.0), true);
+            }
+        }
+        for (i, h) in &self.motors {
+            let Kind::Hinge { speed, torque, runs, .. } = &d.links[*i].kind else { continue };
+            let (go, on) = match runs {
+                Runs::Always => (*speed, true),
+                Runs::Keys => (*speed * input.turn, input.turn != 0.0),
+            };
+            if let Some(j) = self.world.impulse_joints.get_mut(*h, on) {
+                j.data.set_motor(JointAxis::AngX, 0.0, -go * std::f32::consts::TAU, 0.0, if on { 60.0 } else { 0.0 });
+                j.data.set_motor_max_force(JointAxis::AngX, *torque);
+            }
+        }
+        for h in &self.bodies {
+            let b = &mut self.world.bodies[*h];
+            if b.is_dynamic() && b.user_force() != Vector::ZERO {
+                b.reset_forces(false);
+                b.reset_torques(false);
+            }
+        }
+        let index = |id: u64| d.bodies.iter().position(|b| b.id == id);
+        for l in &d.links {
+            if let Kind::Thruster { force, angle, runs } = &l.kind
+                && (*runs == Runs::Always || input.up)
+                && let Some(i) = index(l.a)
+                && !d.bodies[i].fixed
+            {
+                let b = &d.bodies[i];
+                self.world.bodies[self.bodies[i]].add_force_at_point(Vec2::from_angle(b.angle + angle) * *force, b.world(l.pa), true);
+            }
+        }
+        if let Some((id, on, to)) = input.hold
+            && let Some(i) = index(id)
+            && !d.bodies[i].fixed
+        {
+            let at = d.bodies[i].world(on);
+            let b = &mut self.world.bodies[self.bodies[i]];
+            // A soft spring that is too weak to push things through walls.
+            let mass = b.mass();
+            let pull = ((to - at) * 120.0 - b.velocity_at_point(at) * 14.0).clamp_length_max(600.0) * mass;
+            b.add_force_at_point(pull, at, true);
+            let spin = b.angvel();
+            b.set_angvel(spin * 0.98, true);
+        }
+        self.world.step();
+
+        let mut whole = true;
+        for (b, h) in d.bodies.iter_mut().zip(&self.bodies) {
+            let r = &self.world.bodies[*h];
+            if r.is_dynamic() {
+                (b.pos, b.angle, b.vel, b.spin) = (r.translation(), r.rotation().angle(), r.linvel(), r.angvel());
+                whole &= near(b.pos);
+            }
+        }
+        for (w, h) in d.water.iter_mut().zip(&self.drops) {
+            let r = &self.world.bodies[*h];
+            (w.p, w.v) = (r.translation(), r.linvel());
+            whole &= near(w.p);
+        }
+        if !whole {
+            let gone: Vec<u64> = d.bodies.iter().filter(|b| !near(b.pos)).map(|b| b.id).collect();
+            d.remove(&gone);
+            d.water.retain(|w| near(w.p));
+        }
+        whole
+    }
+}
+/// Also false for a place that is not a number.
+fn near(p: Vec2) -> bool {
+    p.length() < EDGE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{COLORS, MATERIALS};
+
+    fn run(d: &mut Document, seconds: f32, input: Input) {
+        let mut s = Sim::new(d);
+        for _ in 0..(seconds / STEP).round() as usize {
+            if !s.step(d, &input) {
+                s = Sim::new(d);
+            }
+        }
+    }
+    fn body(form: Form, x: f32, y: f32) -> Body {
+        Body { form, pos: Vec2::new(x, y), color: COLORS[1], ..Default::default() }
+    }
+    const HINGE: Kind = Kind::Hinge { motor: false, speed: 1.0, torque: 0.0, runs: Runs::Always };
+
+    #[test]
+    fn things_fall_like_in_a_book() {
+        let mut d = Document { air: 0.0, ..Default::default() };
+        let id = d.add(body(Form::Circle { r: 0.5 }, 0.0, 100.0));
+        run(&mut d, 2.0, Input::default());
+        let b = d.get(id).unwrap();
+        assert!((100.0 - b.pos.y - 19.62).abs() < 0.2 && (b.vel.y + 19.62).abs() < 0.05, "{b:?}");
+        // On the ground it comes to rest.
+        run(&mut d, 20.0, Input::default());
+        let b = d.get(id).unwrap();
+        assert!((b.pos.y - 0.5).abs() < 0.02 && b.vel.length() < 0.05, "{b:?}");
+    }
+    #[test]
+    fn a_pendulum_keeps_its_length_and_time() {
+        let mut d = Document { air: 0.0, ..Default::default() };
+        let id = d.add(body(Form::Circle { r: 0.05 }, 0.2, 5.0));
+        d.connect(Kind::Rope { length: 0.0 }, Vec2::new(0.2, 5.0), Vec2::new(0.0, 7.0)).unwrap();
+        let mut s = Sim::new(&d);
+        let (mut last, mut back) = (0.2, vec![]);
+        for i in 0..2400 {
+            s.step(&mut d, &Input::default());
+            let x = d.get(id).unwrap().pos.x;
+            if last < 0.0 && x >= 0.0 {
+                back.push(i as f32 * STEP);
+            }
+            last = x;
+        }
+        let time = (back[back.len() - 1] - back[0]) / (back.len() - 1) as f32;
+        let want = std::f32::consts::TAU * (4.04f32.sqrt() / 9.81).sqrt();
+        assert!((time - want).abs() < want * 0.03, "{time} {want}");
+        assert!((d.get(id).unwrap().pos.distance(Vec2::new(0.0, 7.0)) - 4.04f32.sqrt()).abs() < 0.03);
+    }
+    #[test]
+    fn a_motor_turns_clockwise_and_obeys_the_keys() {
+        for runs in [Runs::Always, Runs::Keys] {
+            let mut d = Document::default();
+            let id = d.add(body(Form::Circle { r: 0.5 }, 0.0, 5.0));
+            d.connect(Kind::Hinge { motor: true, speed: 2.0, torque: 0.0, runs }, Vec2::new(0.0, 5.0), Vec2::new(0.0, 5.0)).unwrap();
+            run(&mut d, 3.0, Input::default());
+            let spin = d.get(id).unwrap().spin / std::f32::consts::TAU;
+            let want = if runs == Runs::Always { -2.0 } else { 0.0 };
+            assert!((spin - want).abs() < 0.1, "{runs:?} {spin}");
+            run(&mut d, 3.0, Input { turn: -1.0, ..Default::default() });
+            let spin = d.get(id).unwrap().spin / std::f32::consts::TAU;
+            assert!((spin - if runs == Runs::Keys { 2.0 } else { -2.0 }).abs() < 0.1, "{runs:?} {spin}");
+        }
+    }
+    #[test]
+    fn welds_hold_turned_bodies() {
+        let mut d = Document::default();
+        let a = d.add(Body { angle: 0.4, ..body(Form::Box { w: 2.0, h: 0.4 }, 0.0, 6.0) });
+        let b = d.add(Body { angle: -0.7, ..body(Form::Box { w: 2.0, h: 0.4 }, 0.6, 6.0) });
+        d.connect(Kind::Weld { angle: 0.0 }, Vec2::new(0.3, 6.0), Vec2::new(0.3, 6.0)).unwrap();
+        let gap = |d: &Document| (d.get(a).unwrap().local(d.get(b).unwrap().pos), geom::turn(Vec2::X, d.get(b).unwrap().angle - d.get(a).unwrap().angle));
+        let old = gap(&d);
+        run(&mut d, 4.0, Input::default());
+        let new = gap(&d);
+        assert!(old.0.distance(new.0) < 0.05 && old.1.distance(new.1) < 0.05, "{old:?} {new:?}");
+        assert!(d.get(a).unwrap().pos.y < 2.0);
+    }
+    #[test]
+    fn a_wheel_and_axle_stay_together() {
+        let mut d = Document::default();
+        let car = d.add(body(Form::Box { w: 3.0, h: 0.5 }, 0.0, 1.0));
+        for x in [-1.0, 1.0] {
+            d.add(Body { friction: 1.0, ..body(Form::Circle { r: 0.5 }, x, 0.8) });
+            d.connect(Kind::Hinge { motor: true, speed: 1.0, torque: 0.0, runs: Runs::Always }, Vec2::new(x, 0.8), Vec2::ZERO).unwrap();
+        }
+        assert_eq!(d.links[0].b, Some(car));
+        run(&mut d, 5.0, Input::default());
+        let x = d.get(car).unwrap().pos.x;
+        assert!((8.0..18.0).contains(&x), "{x}");
+    }
+    #[test]
+    fn wood_floats_and_steel_sinks() {
+        let mut d = Document::default();
+        for x in [-2.1, 2.1] {
+            d.add(Body { fixed: true, ..body(Form::Box { w: 0.2, h: 4.0 }, x, 2.0) });
+        }
+        for i in 0..26 * 16 {
+            assert!(d.splash(Vec2::new((i % 26) as f32 * 0.15 - 1.87, (i / 26) as f32 * 0.14 + 0.1)));
+        }
+        let wood = d.add(body(Form::Box { w: 0.8, h: 0.4 }, -0.9, 3.0));
+        let steel = d.add(Body { density: MATERIALS[1].1, ..body(Form::Box { w: 0.8, h: 0.4 }, 0.9, 3.0) });
+        run(&mut d, 8.0, Input::default());
+        let y = |id| d.get(id).unwrap().pos.y;
+        // The surface is level, and nothing got out.
+        let top = |r: std::ops::Range<f32>| d.water.iter().filter(|w| r.contains(&w.p.x)).map(|w| w.p.y).fold(0.0, f32::max);
+        assert!(y(wood) > 1.2 && y(steel) < 0.45, "{} {}", y(wood), y(steel));
+        assert!((top(-2.0..-1.4) - top(1.4..2.0)).abs() < 0.3);
+        assert_eq!(d.water.iter().filter(|w| w.p.x.abs() < 2.1).count(), 26 * 16);
+    }
+    #[test]
+    fn holding_and_pushing() {
+        let mut d = Document::default();
+        let id = d.add(body(Form::Box { w: 1.0, h: 1.0 }, 0.0, 0.5));
+        let to = Vec2::new(3.0, 4.0);
+        run(&mut d, 4.0, Input { hold: Some((id, Vec2::ZERO, to)), ..Default::default() });
+        assert!(d.get(id).unwrap().pos.distance(to) < 0.3);
+        // A thruster lifts more than the weight.
+        d.connect(Kind::Thruster { force: 0.0, angle: std::f32::consts::FRAC_PI_2, runs: Runs::Keys }, d.get(id).unwrap().pos, Vec2::ZERO).unwrap();
+        let y = d.get(id).unwrap().pos.y;
+        d.get_mut(id).unwrap().angle = 0.0;
+        run(&mut d, 1.0, Input { up: true, ..Default::default() });
+        assert!(d.get(id).unwrap().pos.y > y + 1.0);
+    }
+    #[test]
+    fn cuts_share_out_the_links() {
+        let mut d = Document::default();
+        let id = d.add(body(Form::Box { w: 4.0, h: 1.0 }, 0.0, 5.0));
+        d.connect(HINGE, Vec2::new(-1.5, 5.0), Vec2::ZERO).unwrap();
+        d.connect(HINGE, Vec2::new(1.5, 5.0), Vec2::ZERO).unwrap();
+        let old: Vec<_> = d.links.iter().map(|l| d.ends(l)).collect();
+        assert_eq!(d.cut(Vec2::new(0.5, 8.0), Vec2::new(0.5, 3.0)), 1);
+        let new: Vec<_> = d.links.iter().map(|l| d.ends(l)).collect();
+        assert!(old.iter().flatten().zip(new.iter().flatten()).all(|(a, b)| a.distance(*b) < 0.1), "{old:?} {new:?}");
+        assert_ne!(d.links[0].a, d.links[1].a);
+        let mass: f32 = d.bodies.iter().map(Body::mass).sum();
+        assert!((mass - 2400.0).abs() < 0.1 && d.get(id).is_some());
+        run(&mut d, 1.0, Input::default());
+    }
+    #[test]
+    fn a_cradle_sends_out_one_ball() {
+        let mut d = crate::scenes::ALL.iter().find(|s| s.0 == "Newton's cradle").unwrap().1();
+        let mut s = Sim::new(&d);
+        let mut far = 0f32;
+        for _ in 0..200 {
+            s.step(&mut d, &Input::default());
+            let v: Vec<f32> = d.bodies[1..6].iter().map(|b| b.vel.x).collect();
+            if v[4] > 1.0 {
+                println!("Some {v:?}");
+                far = far.max(v[3].abs() / v[4]);
+                break;
+            }
+        }
+        assert!(far > 0.0 && far < 0.2, "{far}");
+    }
+    #[test]
+    fn hollow_shapes_hold_things() {
+        // A bowl, which is not convex.
+        let bowl = [(-2.0, 2.0), (-2.0, 0.0), (2.0, 0.0), (2.0, 2.0), (1.6, 2.0), (1.6, 0.4), (-1.6, 0.4), (-1.6, 2.0)].map(|(x, y)| Vec2::new(x, y));
+        let c = geom::centroid(&bowl);
+        let mut d = Document::default();
+        d.add(Body { form: Form::Poly(bowl.iter().map(|p| *p - c).collect()), pos: c, ..Default::default() });
+        let ball = d.add(body(Form::Circle { r: 0.3 }, 0.5, 3.0));
+        run(&mut d, 5.0, Input::default());
+        let p = d.get(ball).unwrap().pos;
+        assert!(p.x.abs() < 1.4 && (p.y - 0.7).abs() < 0.05, "{p}");
+    }
+    #[test]
+    fn what_falls_forever_is_removed() {
+        let mut d = Document::default();
+        d.bodies.clear();
+        d.add(body(Form::Circle { r: 0.5 }, 0.0, -2990.0));
+        d.splash(Vec2::new(0.0, -2995.0));
+        run(&mut d, 5.0, Input::default());
+        assert!(d.bodies.is_empty() && d.water.is_empty());
+    }
+}

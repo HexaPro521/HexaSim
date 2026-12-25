@@ -1,0 +1,149 @@
+//! Ready-made scenes to start from.
+
+use crate::geom::{self, Vec2};
+use crate::model::*;
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+pub const ALL: [(&str, fn() -> Document); 8] = [
+    ("Dominoes", dominoes),
+    ("Car on hills", car),
+    ("Newton's cradle", cradle),
+    ("Double pendulum", pendulum),
+    ("Wrecking ball", wrecking),
+    ("Boat and water", boat),
+    ("Rocket", rocket),
+    ("Marble run", marbles),
+];
+
+fn v(x: f32, y: f32) -> Vec2 {
+    Vec2::new(x, y)
+}
+fn rect(d: &mut Document, x: f32, y: f32, w: f32, h: f32, color: usize) -> u64 {
+    d.add(Body { form: Form::Box { w, h }, pos: v(x, y), color: COLORS[color], ..Default::default() })
+}
+fn ball(d: &mut Document, x: f32, y: f32, r: f32, color: usize) -> u64 {
+    d.add(Body { form: Form::Circle { r }, pos: v(x, y), color: COLORS[color], ..Default::default() })
+}
+fn poly(d: &mut Document, o: Vec<Vec2>, color: usize) -> u64 {
+    let c = geom::centroid(&o);
+    d.add(Body { form: Form::Poly(o.iter().map(|p| *p - c).collect()), pos: c, color: COLORS[color], ..Default::default() })
+}
+fn of(d: &mut Document, id: u64, material: usize) -> &mut Body {
+    let b = d.get_mut(id).unwrap();
+    (_, b.density, b.friction, b.bounce) = MATERIALS[material];
+    b
+}
+const HINGE: Kind = Kind::Hinge { motor: false, speed: 1.0, torque: 0.0, runs: Runs::Always };
+
+fn dominoes() -> Document {
+    let mut d = Document::default();
+    for i in 0..24 {
+        rect(&mut d, i as f32 * 0.7 - 7.0, 0.75, 0.2, 1.5, i % 8);
+    }
+    let shelf = rect(&mut d, -10.2, 2.6, 4.0, 0.2, 9);
+    let s = d.get_mut(shelf).unwrap();
+    (s.fixed, s.angle) = (true, -0.22);
+    let b = ball(&mut d, -11.3, 3.4, 0.4, 8);
+    of(&mut d, b, 1);
+    d
+}
+fn car() -> Document {
+    let mut d = Document::default();
+    let mut o: Vec<Vec2> = (0..=80).map(|i| i as f32).map(|x| v(x + 8.0, (1.0 - (x * 0.35).cos()) * (0.4 + x * 0.018))).collect();
+    o.push(v(88.0, -1.0));
+    o.push(v(8.0, -1.0));
+    o.reverse();
+    let hills = poly(&mut d, o, 3);
+    of(&mut d, hills, 2).fixed = true;
+    poly(&mut d, vec![v(-1.8, 0.8), v(1.8, 0.8), v(1.8, 1.3), v(0.9, 1.4), v(0.4, 2.0), v(-1.0, 2.0), v(-1.5, 1.4), v(-1.8, 1.4)], 1);
+    for x in [-1.1, 1.1] {
+        let w = ball(&mut d, x, 0.6, 0.55, 9);
+        let b = of(&mut d, w, 3);
+        b.bounce = 0.1;
+        d.connect(Kind::Hinge { motor: true, speed: 2.5, torque: 0.0, runs: Runs::Keys }, v(x, 0.6), Vec2::ZERO);
+    }
+    d
+}
+fn cradle() -> Document {
+    let mut d = Document { air: 0.0, ..Default::default() };
+    for i in 0..5 {
+        let x = i as f32 * 1.03 - 2.06;
+        let (mut p, mut angle) = (v(x, 2.0), 0.0);
+        if i == 0 {
+            angle = -0.9;
+            p = v(x, 6.0) + geom::turn(v(0.0, -4.0), angle);
+        }
+        let b = ball(&mut d, p.x, p.y, 0.5, 8);
+        let b = of(&mut d, b, 1);
+        (b.friction, b.bounce, b.angle) = (0.0, 1.0, angle);
+        d.connect(Kind::Rope { length: 0.0 }, p, v(x, 6.0));
+    }
+    rect(&mut d, 0.0, 6.15, 6.0, 0.3, 9);
+    d.bodies.last_mut().unwrap().fixed = true;
+    d
+}
+fn pendulum() -> Document {
+    let mut d = Document { air: 0.0, ..Default::default() };
+    for (x, c) in [(1.0, 5), (3.0, 1)] {
+        rect(&mut d, x, 7.0, 2.2, 0.2, c);
+        d.connect(HINGE, v(x - 1.0, 7.0), Vec2::ZERO);
+    }
+    d.connect(Kind::Pen, v(4.0, 7.0), Vec2::ZERO);
+    d
+}
+fn wrecking() -> Document {
+    let mut d = Document::default();
+    for y in 0..8 {
+        for x in 0..4 {
+            rect(&mut d, x as f32 + 1.0, y as f32 * 0.6 + 0.3, 0.96, 0.6, (x + y) % 3);
+        }
+    }
+    let b = ball(&mut d, -7.0, 7.5, 0.8, 8);
+    of(&mut d, b, 1);
+    d.connect(Kind::Rope { length: 0.0 }, v(-7.0, 7.5), v(-0.5, 8.0));
+    d
+}
+fn boat() -> Document {
+    let mut d = Document::default();
+    for (x, y, w, h) in [(-5.2, 1.5, 0.4, 3.0), (5.2, 1.5, 0.4, 3.0)] {
+        rect(&mut d, x, y, w, h, 9);
+        d.bodies.last_mut().unwrap().fixed = true;
+    }
+    for i in 0..57 * 13 {
+        d.splash(v((i % 57) as f32 * 0.17 - 4.85, (i / 57) as f32 * 0.17 + 0.1));
+    }
+    poly(&mut d, vec![v(-1.2, 2.3), v(1.2, 2.3), v(1.7, 3.1), v(1.5, 3.1), v(1.05, 2.5), v(-1.05, 2.5), v(-1.5, 3.1), v(-1.7, 3.1)], 0);
+    ball(&mut d, 0.0, 3.4, 0.25, 1);
+    let s = rect(&mut d, 3.0, 4.0, 0.5, 0.5, 8);
+    of(&mut d, s, 1);
+    d
+}
+fn rocket() -> Document {
+    let mut d = Document::default();
+    poly(&mut d, vec![v(-0.4, 0.1), v(0.4, 0.1), v(0.4, 2.2), v(0.0, 3.1), v(-0.4, 2.2)], 8);
+    d.connect(Kind::Thruster { force: 0.0, angle: FRAC_PI_2, runs: Runs::Keys }, v(0.0, 0.2), Vec2::ZERO);
+    d.connect(Kind::Pen, v(0.0, 0.3), Vec2::ZERO);
+    for i in 0..5 {
+        let a = i as f32 / 5.0 * TAU;
+        let b = ball(&mut d, a.cos() * 6.0, 14.0 + a.sin() * 3.0, 0.7, i + 1);
+        d.get_mut(b).unwrap().fixed = true;
+    }
+    d
+}
+fn marbles() -> Document {
+    let mut d = Document::default();
+    for i in 0..5 {
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let s = rect(&mut d, side * -1.2, 8.5 - i as f32 * 1.6, 6.0, 0.2, 9);
+        let s = d.get_mut(s).unwrap();
+        (s.fixed, s.angle) = (true, side * -0.2);
+    }
+    let w = rect(&mut d, 5.6, 3.4, 2.6, 0.16, 4);
+    d.get_mut(w).unwrap().friction = 0.2;
+    d.connect(Kind::Hinge { motor: true, speed: -0.4, torque: 0.0, runs: Runs::Always }, v(5.6, 3.4), Vec2::ZERO);
+    for i in 0..18 {
+        let m = ball(&mut d, -3.6 + (i % 6) as f32 * 0.42, 10.0 + (i / 6) as f32 * 0.5, 0.2, i % 8);
+        of(&mut d, m, 3).bounce = 0.4;
+    }
+    d
+}

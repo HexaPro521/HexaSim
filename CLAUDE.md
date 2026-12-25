@@ -1,0 +1,26 @@
+# HexaSim
+
+HexaSim is a physics sandbox for Windows and the browser, written in Rust with egui/eframe.
+It is one of twelve Hexa apps that look and work alike. `README.md` says what it can do.
+
+## Code
+- `model.rs`: the scene, connecting, cutting. `geom.rs`: outlines. `sim.rs`: moves a scene with Rapier; the water's
+  pressure is our own. `scenes.rs`: ready-made scenes. `io.rs`: `.hexasim`.
+- `ui/app.rs`: state, time and commands. `ui/viewport.rs`: drawing and the pointer. `ui/panels.rs`: tools and fields.
+- `desktop.rs` starts it on a computer, `ui/web.rs` with `web/bridge.js` in the browser.
+
+## Checks
+- Run `cargo test` before every commit and, after touching `#[cfg]` lines or web code, build the website.
+- `tests/ui.rs` uses the real interface off-screen.
+- Website: `web/build.sh` writes `dist/web`.
+
+## Rules
+- The document is the truth: each step writes back to it, and a change by hand makes a new `Sim` from it.
+- What the simulation moves is not a change: it makes no undo step and no unsaved work.
+- Its files end in `.hexasim`.
+- The look comes from `vendor/hexa-ui`, a copy of the shared `Software\Shared\hexa-ui`. Never edit the copy: change the
+  shared one and run `Software\Shared\sync.ps1`. Without that folder, leave the shared look as it is and say so.
+- For colours use `hexa_ui::Palette` or this app's own theme constants. Dark is the default and greys stay neutral.
+- Releases and the website are made only with `Software\release.ps1`. Raise the version in `Cargo.toml` first.
+- Commit every finished change once its tests pass. Push and publish only when asked.
+- The `target` folder holds only build output.

@@ -1,0 +1,454 @@
+//! A scene: bodies, what connects them, and water. Metres, kilograms, seconds and radians; y points up.
+
+use crate::geom::{self, Outline, Vec2, turn};
+use serde::{Deserialize, Serialize};
+use std::f32::consts::TAU;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Form {
+    Circle { r: f32 },
+    Box { w: f32, h: f32 },
+    /// Around its centre of mass.
+    Poly(Outline),
+    /// Everything below its own y = 0.
+    Ground,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Body {
+    pub id: u64,
+    pub form: Form,
+    pub pos: Vec2,
+    pub angle: f32,
+    pub vel: Vec2,
+    pub spin: f32,
+    /// Hangs in place whatever happens.
+    pub fixed: bool,
+    /// Touches other things, not only the ground.
+    pub solid: bool,
+    pub color: [u8; 3],
+    pub density: f32,
+    pub friction: f32,
+    pub bounce: f32,
+}
+impl Default for Body {
+    fn default() -> Self {
+        let m = &MATERIALS[0];
+        Body {
+            id: 0,
+            form: Form::Circle { r: 0.5 },
+            pos: Vec2::ZERO,
+            angle: 0.0,
+            vel: Vec2::ZERO,
+            spin: 0.0,
+            fixed: false,
+            solid: true,
+            color: COLORS[0],
+            density: m.1,
+            friction: m.2,
+            bounce: m.3,
+        }
+    }
+}
+
+/// Name, density, friction, bounce.
+pub const MATERIALS: [(&str, f32, f32, f32); 7] = [
+    ("Wood", 600.0, 0.5, 0.3),
+    ("Steel", 7800.0, 0.4, 0.2),
+    ("Stone", 2500.0, 0.7, 0.1),
+    ("Rubber", 1100.0, 1.0, 0.8),
+    ("Ice", 920.0, 0.03, 0.1),
+    ("Foam", 60.0, 0.6, 0.3),
+    ("Super ball", 1100.0, 0.8, 1.0),
+];
+pub const COLORS: [[u8; 3]; 10] = [
+    [0xE0, 0x8A, 0x4E],
+    [0xE4, 0x5D, 0x5D],
+    [0xE8, 0xC2, 0x4A],
+    [0x7F, 0xC0, 0x5A],
+    [0x3F, 0xB0, 0xA0],
+    [0x4F, 0x9B, 0xE0],
+    [0x8C, 0x7A, 0xE6],
+    [0xD8, 0x72, 0xB8],
+    [0x9A, 0x9A, 0x9E],
+    [0x5C, 0x5C, 0x62],
+];
+
+impl Body {
+    pub fn world(&self, p: Vec2) -> Vec2 {
+        self.pos + turn(p, self.angle)
+    }
+    pub fn local(&self, p: Vec2) -> Vec2 {
+        turn(p - self.pos, -self.angle)
+    }
+    pub fn ground(&self) -> bool {
+        self.form == Form::Ground
+    }
+    /// Its corners around the middle. Empty for the ground.
+    pub fn outline(&self) -> Outline {
+        match &self.form {
+            Form::Circle { r } => (0..48).map(|i| Vec2::from_angle(i as f32 / 48.0 * TAU) * *r).collect(),
+            Form::Box { w, h } => [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x * w / 2.0, y * h / 2.0)).to_vec(),
+            Form::Poly(o) => o.clone(),
+            Form::Ground => vec![],
+        }
+    }
+    pub fn contains(&self, p: Vec2) -> bool {
+        let p = self.local(p);
+        match &self.form {
+            Form::Circle { r } => p.length() <= *r,
+            Form::Box { w, h } => p.x.abs() <= w / 2.0 && p.y.abs() <= h / 2.0,
+            Form::Poly(o) => geom::inside(o, p),
+            Form::Ground => p.y <= 0.0,
+        }
+    }
+    pub fn mass(&self) -> f32 {
+        let a = match &self.form {
+            Form::Circle { r } => TAU / 2.0 * r * r,
+            Form::Box { w, h } => w * h,
+            Form::Poly(o) => geom::area(o),
+            Form::Ground => 0.0,
+        };
+        a * self.density
+    }
+    /// Half the width and height of the shape before it is turned.
+    pub fn half(&self) -> Vec2 {
+        match &self.form {
+            Form::Circle { r } => Vec2::splat(*r),
+            Form::Box { w, h } => Vec2::new(*w, *h) / 2.0,
+            Form::Poly(o) => o.iter().fold(Vec2::ZERO, |m, p| m.max(p.abs())),
+            Form::Ground => Vec2::ZERO,
+        }
+    }
+    /// Makes the shape reach to `to` from its middle.
+    pub fn resize(&mut self, to: Vec2) {
+        let old = self.half();
+        let to = to.abs().max(Vec2::splat(0.03));
+        match &mut self.form {
+            Form::Circle { r } => *r = to.max_element(),
+            Form::Box { w, h } => (*w, *h) = (to.x * 2.0, to.y * 2.0),
+            Form::Poly(o) => {
+                let k = (to.length() / old.length().max(1e-6)).clamp(0.05, 20.0);
+                o.iter_mut().for_each(|p| *p *= k);
+            }
+            Form::Ground => {}
+        }
+    }
+}
+
+/// What works a motor or a thruster.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Runs {
+    #[default]
+    Always,
+    /// The left and right arrow keys, or up for a thruster.
+    Keys,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Kind {
+    Hinge {
+        motor: bool,
+        /// Turns per second, clockwise.
+        speed: f32,
+        /// The largest torque in newton metres.
+        torque: f32,
+        runs: Runs,
+    },
+    /// `angle`: how much the second body is turned against the first.
+    Weld { angle: f32 },
+    Spring { length: f32, stiffness: f32, damping: f32 },
+    Rope { length: f32 },
+    /// Pushes in the direction `angle` of its body.
+    Thruster { force: f32, angle: f32, runs: Runs },
+    /// Draws a line where it goes.
+    Pen,
+}
+impl Kind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Hinge { motor: false, .. } => "Hinge",
+            Kind::Hinge { .. } => "Motor",
+            Kind::Weld { .. } => "Weld",
+            Kind::Spring { .. } => "Spring",
+            Kind::Rope { .. } => "Rope",
+            Kind::Thruster { .. } => "Thruster",
+            Kind::Pen => "Pen",
+        }
+    }
+    /// Holds two bodies in one place against each other.
+    pub fn stiff(&self) -> bool {
+        matches!(self, Kind::Hinge { .. } | Kind::Weld { .. })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub id: u64,
+    pub kind: Kind,
+    pub a: u64,
+    /// None is the background.
+    pub b: Option<u64>,
+    /// The points on `a` and on `b`, each as its body sees it.
+    pub pa: Vec2,
+    pub pb: Vec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Drop {
+    pub p: Vec2,
+    pub v: Vec2,
+    pub r: f32,
+}
+pub const MAX_DROPS: usize = 3000;
+const MAX_BODIES: usize = 5000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Document {
+    pub bodies: Vec<Body>,
+    pub links: Vec<Link>,
+    pub water: Vec<Drop>,
+    pub gravity: Vec2,
+    /// How much the air slows things down.
+    pub air: f32,
+    pub next: u64,
+}
+impl Default for Document {
+    /// Flat ground to build on.
+    fn default() -> Self {
+        let mut d = Document { bodies: vec![], links: vec![], water: vec![], gravity: Vec2::new(0.0, -9.81), air: 0.02, next: 1 };
+        d.add(Body { form: Form::Ground, fixed: true, color: COLORS[9], friction: 0.7, bounce: 0.2, ..Default::default() });
+        d
+    }
+}
+
+impl Document {
+    pub fn add(&mut self, mut b: Body) -> u64 {
+        b.id = self.next;
+        self.next += 1;
+        self.bodies.push(b);
+        self.next - 1
+    }
+    pub fn get(&self, id: u64) -> Option<&Body> {
+        self.bodies.iter().find(|b| b.id == id)
+    }
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Body> {
+        self.bodies.iter_mut().find(|b| b.id == id)
+    }
+    pub fn link(&self, id: u64) -> Option<&Link> {
+        self.links.iter().find(|l| l.id == id)
+    }
+    /// Bodies at a point, the front one first.
+    pub fn at(&self, p: Vec2) -> impl Iterator<Item = &Body> {
+        self.bodies.iter().rev().filter(move |b| b.contains(p))
+    }
+    /// Both ends of a link in the world. Links on one body have one place.
+    pub fn ends(&self, l: &Link) -> [Vec2; 2] {
+        let a = self.get(l.a).map_or(l.pa, |b| b.world(l.pa));
+        let b = match l.b {
+            Some(b) => self.get(b).map_or(l.pb, |b| b.world(l.pb)),
+            None if matches!(l.kind, Kind::Thruster { .. } | Kind::Pen) => a,
+            None => l.pb,
+        };
+        [a, b]
+    }
+    /// Connects what is at two points. None if there is nothing to connect.
+    pub fn connect(&mut self, mut kind: Kind, p: Vec2, q: Vec2) -> Option<u64> {
+        let single = matches!(kind, Kind::Thruster { .. } | Kind::Pen);
+        let (mut p, mut q) = (p, q);
+        let (a, b) = if kind.stiff() || single {
+            q = p;
+            let mut it = self.at(p).filter(|b| !b.ground()).map(|b| b.id);
+            (it.next()?, if single { None } else { it.next() })
+        } else {
+            let top = |p| self.at(p).find(|b| !b.ground()).map(|b| b.id);
+            match (top(p), top(q)) {
+                (Some(a), b) if b != Some(a) => (a, b),
+                (None, Some(b)) => {
+                    std::mem::swap(&mut p, &mut q);
+                    (b, None)
+                }
+                _ => return None,
+            }
+        };
+        let mass = self.get(a)?.mass();
+        let own = self.get(a)?;
+        match &mut kind {
+            Kind::Weld { angle } => *angle = b.and_then(|b| self.get(b)).map_or(0.0, |b| b.angle) - own.angle,
+            Kind::Hinge { torque, .. } if *torque == 0.0 => *torque = nice(mass * own.half().max_element() * 12.0),
+            Kind::Thruster { force, .. } if *force == 0.0 => *force = nice(mass * 15.0),
+            Kind::Rope { length } => *length = p.distance(q).max(0.05),
+            Kind::Spring { length, stiffness, damping } => {
+                *length = p.distance(q).max(0.05);
+                if *stiffness == 0.0 {
+                    // About one swing each second.
+                    *stiffness = nice(own.mass() * 45.0);
+                    *damping = nice((own.mass() * *stiffness).sqrt() * 0.15);
+                }
+            }
+            _ => {}
+        }
+        let pb = b.and_then(|b| self.get(b)).map_or(q, |b| b.local(q));
+        let l = Link { id: self.next, kind, a, b, pa: own.local(p), pb };
+        self.next += 1;
+        self.links.push(l);
+        Some(self.next - 1)
+    }
+    /// These bodies and all that hinges and welds hold on to them.
+    pub fn group(&self, ids: &[u64]) -> Vec<u64> {
+        let mut out = ids.to_vec();
+        let mut i = 0;
+        while i < out.len() {
+            for l in self.links.iter().filter(|l| l.kind.stiff()) {
+                let other = if l.a == out[i] { l.b } else if l.b == Some(out[i]) { Some(l.a) } else { None };
+                if let Some(o) = other.filter(|o| !out.contains(o)) {
+                    out.push(o);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+    /// Moves and turns bodies, with the places where they hang on the background.
+    pub fn shift(&mut self, ids: &[u64], by: Vec2, around: Vec2, angle: f32) {
+        let go = |p: Vec2| around + turn(p - around, angle) + by;
+        for l in &mut self.links {
+            if l.b.is_none() && ids.contains(&l.a) {
+                if l.kind.stiff() {
+                    l.pb = go(l.pb);
+                }
+                if let Kind::Weld { angle: w } = &mut l.kind {
+                    *w -= angle;
+                }
+            }
+        }
+        for b in self.bodies.iter_mut().filter(|b| ids.contains(&b.id)) {
+            b.pos = go(b.pos);
+            b.angle += angle;
+        }
+    }
+    pub fn remove(&mut self, ids: &[u64]) {
+        self.bodies.retain(|b| !ids.contains(&b.id));
+        self.links.retain(|l| !ids.contains(&l.id) && !ids.contains(&l.a) && l.b.is_none_or(|b| !ids.contains(&b)));
+    }
+    /// Copies bodies and the links between them. Returns the new bodies.
+    pub fn copy(&mut self, ids: &[u64], by: Vec2) -> Vec<u64> {
+        let mut new = vec![];
+        for b in self.bodies.clone().into_iter().filter(|b| ids.contains(&b.id)) {
+            let old = b.id;
+            new.push((old, self.add(Body { pos: b.pos + by, ..b })));
+        }
+        let find = |id| new.iter().find(|n| n.0 == id).map(|n| n.1);
+        for l in self.links.clone() {
+            let b = l.b.map(find);
+            if let Some(a) = find(l.a)
+                && b != Some(None)
+            {
+                let pb = if l.b.is_none() { l.pb + by } else { l.pb };
+                self.links.push(Link { id: self.next, a, b: b.flatten(), pb, ..l });
+                self.next += 1;
+            }
+        }
+        new.into_iter().map(|n| n.1).collect()
+    }
+    /// Cuts everything that a line passes through. Returns how many bodies were cut.
+    pub fn cut(&mut self, p: Vec2, q: Vec2) -> usize {
+        let mut n = 0;
+        for i in 0..self.bodies.len() {
+            let b = self.bodies[i].clone();
+            let Some(parts) = geom::split(&b.outline(), b.local(p), b.local(q)) else { continue };
+            n += 1;
+            let new = self.next;
+            let mid = parts.each_ref().map(|o| geom::centroid(o));
+            for l in &mut self.links {
+                if l.a == b.id {
+                    let k = geom::inside(&parts[1], l.pa) as usize;
+                    l.pa -= mid[k];
+                    l.a = [b.id, new][k];
+                }
+                if l.b == Some(b.id) {
+                    let k = geom::inside(&parts[1], l.pb) as usize;
+                    l.pb -= mid[k];
+                    l.b = Some([b.id, new][k]);
+                }
+            }
+            for (k, o) in parts.into_iter().enumerate() {
+                let arm = turn(mid[k], b.angle);
+                let part = Body {
+                    form: Form::Poly(o.iter().map(|p| *p - mid[k]).collect()),
+                    pos: b.pos + arm,
+                    vel: b.vel + arm.perp() * b.spin,
+                    ..b.clone()
+                };
+                if k == 0 {
+                    self.bodies[i] = part;
+                } else {
+                    self.add(part);
+                }
+            }
+        }
+        n
+    }
+    pub fn splash(&mut self, p: Vec2) -> bool {
+        let free = self.water.len() < MAX_DROPS
+            && !self.water.iter().any(|d| d.p.distance(p) < DROP * 1.8)
+            && !self.bodies.iter().any(|b| b.solid && b.contains(p));
+        if free {
+            self.water.push(Drop { p, v: Vec2::ZERO, r: DROP });
+        }
+        free
+    }
+    /// Checks a file. Broken ones could stop the program.
+    pub fn check(&mut self) -> Result<(), String> {
+        let bad = || "The file is damaged.".to_string();
+        let ok = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() < 1e7);
+        if self.bodies.len() > MAX_BODIES || self.links.len() > MAX_BODIES || self.water.len() > MAX_DROPS || !ok(&[self.gravity.x, self.gravity.y, self.air]) {
+            return Err(bad());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for b in &self.bodies {
+            let shape = match &b.form {
+                Form::Circle { r } => *r > 0.0 && ok(&[*r]),
+                Form::Box { w, h } => *w > 0.0 && *h > 0.0 && ok(&[*w, *h]),
+                Form::Poly(o) => (3..=2000).contains(&o.len()) && o.iter().all(|p| ok(&[p.x, p.y])) && geom::area(o) > 0.0,
+                Form::Ground => true,
+            };
+            let n = [b.pos.x, b.pos.y, b.angle, b.vel.x, b.vel.y, b.spin, b.density, b.friction, b.bounce];
+            if !shape || !ok(&n) || b.density <= 0.0 || !ids.insert(b.id) {
+                return Err(bad());
+            }
+        }
+        for l in &self.links {
+            let numbers = match &l.kind {
+                Kind::Hinge { speed, torque, .. } => ok(&[*speed]) && torque.is_finite(),
+                Kind::Weld { angle } => ok(&[*angle]),
+                Kind::Spring { length, stiffness, damping } => ok(&[*length]) && stiffness.is_finite() && damping.is_finite(),
+                Kind::Rope { length } => ok(&[*length]) && *length > 0.0,
+                Kind::Thruster { force, angle, .. } => force.is_finite() && ok(&[*angle]),
+                Kind::Pen => true,
+            };
+            if !numbers || !ids.contains(&l.a) || l.b.is_some_and(|b| b == l.a || !ids.contains(&b)) || !ok(&[l.pa.x, l.pa.y, l.pb.x, l.pb.y]) {
+                return Err(bad());
+            }
+        }
+        if self.water.iter().any(|d| !ok(&[d.p.x, d.p.y, d.v.x, d.v.y, d.r]) || d.r <= 0.0) {
+            return Err(bad());
+        }
+        let top = self.bodies.iter().map(|b| b.id).chain(self.links.iter().map(|l| l.id)).max().unwrap_or(0);
+        self.next = self.next.max(top.saturating_add(1));
+        Ok(())
+    }
+}
+/// The usual radius of a drop of water.
+pub const DROP: f32 = 0.07;
+
+/// Two digits, which look better in a field.
+fn nice(v: f32) -> f32 {
+    if v <= 0.0 {
+        return 0.0;
+    }
+    let k = 10f32.powf(v.log10().floor() - 1.0);
+    (v / k).round() * k
+}
