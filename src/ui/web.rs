@@ -81,6 +81,11 @@ pub fn save_settings(json: &str) {
     set_setting("hexasim-settings", json);
 }
 
+/// Tells the Android app whether its back button has something to close here.
+pub fn can_go_back(on: bool) {
+    let _ = js_sys::Reflect::set(&js_sys::global(), &"hexaCanBack".into(), &on.into());
+}
+
 pub fn state(title: &str, unsaved: bool) {
     set_state(title, unsaved);
 }

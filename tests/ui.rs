@@ -19,6 +19,28 @@ fn start() -> H {
     h.run_steps(4);
     h
 }
+#[test]
+fn phone() {
+    let mut h = start();
+    h.set_size(vec2(390.0, 800.0));
+    h.run_steps(4);
+    app(&mut h).go(Next::Scene(0));
+    app(&mut h).fit = true;
+    h.run_steps(4);
+    shot(&mut h, "phone");
+    press(&mut h, "Properties");
+    assert!(app(&mut h).sheet);
+    shot(&mut h, "phone-properties");
+    for n in ["Play", "Properties", "Undo", "Redo", "Move", "Box"] {
+        let r = h.get_by_label(n).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 390.0, "{n} sticks out: {r}");
+    }
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(!app(&mut h).sheet);
+    press(&mut h, "Play");
+    assert!(app(&mut h).playing);
+}
+
 fn shot(h: &mut H, name: &str) {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots");
     std::fs::create_dir_all(&d).unwrap();

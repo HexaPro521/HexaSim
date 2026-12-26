@@ -126,7 +126,7 @@ fn drawn(ui: &Ui, a: Vec2, b: Vec2) -> (Vec2, Vec2) {
 
 fn act(app: &mut App, ui: &Ui, view: &egui::Response, r: Rect, at: Vec2) {
     let (pressed, down, shift) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.modifiers.shift || i.modifiers.command));
-    let near = 9.0 / app.cam.scale;
+    let near = if hexa_ui::touched(ui.ctx()) { 20.0 } else { 9.0 } / app.cam.scale;
     let snap = snapped(app, ui, at);
     if pressed && view.hovered() && app.act.is_none() && ui.input(|i| i.multi_touch()).is_none() {
         begin(app, r, at, snap, near, shift);

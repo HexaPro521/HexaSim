@@ -79,13 +79,27 @@ impl Gui {
 
         let p = theme::get(&ctx);
         let bar = |x: i8, y: i8| Frame::new().inner_margin(Margin::symmetric(x, y)).fill(p.panel);
+        hexa_ui::follow_touch(&ctx);
         hexa_ui::strip(ui, &hexa_ui::SIM);
-        Panel::top("menu").frame(bar(6, 2)).show(ui, |ui| panels::menu(app, ui));
-        Panel::top("tools").frame(bar(6, 4)).show(ui, |ui| panels::toolbar(app, ui));
-        Panel::bottom("time").frame(bar(8, 0)).exact_size(42.0).show(ui, |ui| panels::bar(app, ui));
-        Panel::right("properties").frame(bar(10, 8)).default_size(250.0).size_range(220.0..=420.0).show(ui, |ui| panels::properties(app, ui));
+        app.narrow = hexa_ui::narrow(&ctx);
+        if app.narrow {
+            // A phone: the scene stays in sight, and the properties cover its lower part.
+            Panel::top("menu").frame(bar(6, 2)).show(ui, |ui| hexa_ui::swipe(ui, "menu", |ui| panels::menu(app, ui)));
+            Panel::bottom("time").frame(bar(8, 0)).exact_size(46.0).show(ui, |ui| panels::bar(app, ui));
+            Panel::bottom("tools").frame(bar(6, 4)).show(ui, |ui| hexa_ui::swipe(ui, "tools", |ui| panels::toolbar(app, ui)));
+            if app.sheet {
+                Panel::bottom("sheet").frame(bar(12, 8)).exact_size(ctx.content_rect().height() * 0.4).resizable(false).show(ui, |ui| panels::properties(app, ui));
+            }
+        } else {
+            Panel::top("menu").frame(bar(6, 2)).show(ui, |ui| panels::menu(app, ui));
+            Panel::top("tools").frame(bar(6, 4)).show(ui, |ui| panels::toolbar(app, ui));
+            Panel::bottom("time").frame(bar(8, 0)).exact_size(42.0).show(ui, |ui| panels::bar(app, ui));
+            Panel::right("properties").frame(bar(10, 8)).default_size(250.0).size_range(220.0..=420.0).show(ui, |ui| panels::properties(app, ui));
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| viewport::show(app, ui));
         dialogs::show(app, &ctx);
+        #[cfg(target_arch = "wasm32")]
+        web::can_go_back(app.dialog != dialogs::Dialog::None || (app.narrow && app.sheet) || egui::Popup::is_any_open(&ctx));
 
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.presses += 1;
@@ -197,7 +211,9 @@ fn keys(app: &mut App, ctx: &egui::Context) {
             app.tool = t.0;
         }
     }
-    if hit(Key::Escape) {
+    if app.narrow && app.sheet && hit(Key::Escape) {
+        app.sheet = false;
+    } else if hit(Key::Escape) {
         if app.act.take().is_none() && app.tool == Tool::Move {
             (app.chosen, app.link) = (vec![], None);
         }

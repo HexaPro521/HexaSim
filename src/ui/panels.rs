@@ -94,6 +94,18 @@ pub fn menu(app: &mut App, ui: &mut Ui) {
                 app.dialog = Dialog::Help;
             }
         });
+        if app.narrow {
+            ui.separator();
+            if ui.add_enabled(app.can_undo(), Button::new("Undo")).clicked() {
+                app.undo(true);
+            }
+            if ui.add_enabled(app.can_redo(), Button::new("Redo")).clicked() {
+                app.undo(false);
+            }
+            if ui.add_enabled(app.some(), Button::new("Delete")).clicked() {
+                app.delete();
+            }
+        }
     });
 }
 
@@ -136,7 +148,9 @@ pub const TOOLS: [&[(Tool, &str, &str)]; 3] = [
 ];
 
 pub fn toolbar(app: &mut App, ui: &mut Ui) {
-    ui.horizontal_wrapped(|ui| {
+    // On a phone the tools are in one line that can be swiped.
+    let line = Layout::left_to_right(Align::Center).with_main_wrap(!app.narrow);
+    ui.with_layout(line, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for (i, set) in TOOLS.iter().enumerate() {
             if i > 0 {
@@ -218,6 +232,10 @@ pub fn properties(app: &mut App, ui: &mut Ui) {
 }
 
 fn world(app: &mut App, ui: &mut Ui) {
+    if app.narrow {
+        head(ui, "Time");
+        num(ui, "Speed", &mut app.speed, "×", 0.1..=3.0);
+    }
     head(ui, "World");
     num(ui, "Gravity", &mut app.doc.gravity.y, " m/s²", -100.0..=100.0);
     ui.horizontal_wrapped(|ui| {
@@ -433,6 +451,16 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
             app.playing = false;
             (0..2).for_each(|_| app.step());
         }
+        if app.narrow {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.selectable_label(app.sheet, "Properties").clicked() {
+                    app.sheet = !app.sheet;
+                }
+                let t = app.toast.as_ref().map_or(format!("{:.1} s", app.time), |t| t.0.clone());
+                ui.add(egui::Label::new(RichText::new(t).weak().small()).truncate());
+            });
+            return;
+        }
         ui.add_space(8.0);
         ui.label(RichText::new("Speed").weak());
         ui.spacing_mut().slider_width = 90.0;
@@ -443,6 +471,7 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
         ui.separator();
         let t = match (&app.toast, app.tool) {
             (Some((t, _)), _) => RichText::new(t),
+            (None, Tool::Move) if hexa_ui::touched(ui.ctx()) => RichText::new("Two fingers move and zoom the view.").weak(),
             (None, Tool::Move) if app.playing => RichText::new("Pull things with the mouse. Ctrl+R goes back to the start.").weak(),
             (None, Tool::Move) => RichText::new("Right button moves the view, the wheel zooms, Space starts and stops.").weak(),
             (None, t) => RichText::new(TOOLS.iter().copied().flatten().find(|x| x.0 == t).map_or("", |x| x.2)).weak(),
