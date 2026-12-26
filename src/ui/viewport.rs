@@ -414,7 +414,11 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
     }
     preview(app, ui, &p, r, at, pal);
     if app.doc.bodies.iter().all(Body::ground) && app.doc.water.is_empty() && app.act.is_none() {
-        p.text(r.center() - vec2(0.0, 40.0), Align2::CENTER_CENTER, "Choose a tool above and draw, or open one of the ready-made scenes.", egui::FontId::proportional(15.0), pal.dim);
+        let text = format!("Choose a tool {} and draw, or open one of the ready-made scenes.", if app.narrow { "below" } else { "above" });
+        let mut job = egui::text::LayoutJob::simple(text, egui::FontId::proportional(15.0), pal.dim, r.width() - 40.0);
+        job.halign = egui::Align::Center;
+        let g = p.layout_job(job);
+        p.galley(r.center() - vec2(0.0, 40.0 + g.size().y / 2.0), g, pal.dim);
     }
 }
 
