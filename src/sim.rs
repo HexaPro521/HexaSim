@@ -151,7 +151,7 @@ impl Sim {
                 Kind::Weld { angle } => FixedJointBuilder::new().local_frame1(Pose::new(l.pb, 0.0)).local_frame2(Pose::new(l.pa, *angle)).contacts_enabled(false).build().into(),
                 Kind::Spring { length, stiffness, damping } => SpringJointBuilder::new(*length, *stiffness, *damping).local_anchor1(l.pb).local_anchor2(l.pa).build().into(),
                 Kind::Rope { length } => RopeJointBuilder::new(*length).local_anchor1(l.pb).local_anchor2(l.pa).build().into(),
-                Kind::Thruster { .. } | Kind::Pen => continue,
+                Kind::Thruster { .. } | Kind::Pen | Kind::Laser { .. } => continue,
             };
             let h = world.insert_impulse_joint(b, a, joint);
             if matches!(l.kind, Kind::Hinge { motor: true, .. }) {

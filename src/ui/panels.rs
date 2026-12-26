@@ -144,6 +144,7 @@ pub const TOOLS: [&[(Tool, &str, &str)]; 3] = [
     &[
         (Tool::Thruster, "Thruster", "Click a body that should be pushed (T)"),
         (Tool::Pen, "Pen", "Click a body: a line shows where this point goes (P)"),
+        (Tool::Laser, "Laser", "Click a body: it shines from there. Bodies can be mirrors or glass. (L)"),
     ],
 ];
 
@@ -260,6 +261,18 @@ fn world(app: &mut App, ui: &mut Ui) {
     look(ui, &mut [&mut app.style]);
 }
 
+/// What light does at these bodies.
+fn light(ui: &mut Ui, all: &mut [&mut Body]) {
+    row(ui, "Light", |ui| {
+        let mut v = all[0].light;
+        for (l, name) in [(Light::Stops, "Stops"), (Light::Mirrors, "Mirror"), (Light::Passes, "Glass")] {
+            if ui.selectable_value(&mut v, l, name).changed() {
+                all.iter_mut().for_each(|b| b.light = l);
+            }
+        }
+    });
+}
+
 /// Material and colour.
 fn look(ui: &mut Ui, all: &mut [&mut Body]) {
     let is = |b: &Body, m: &(&str, f32, f32, f32)| (b.density, b.friction, b.bounce) == (m.1, m.2, m.3);
@@ -317,6 +330,7 @@ fn bodies(app: &mut App, ui: &mut Ui) {
         tick(ui, &mut all, "Fixed in place", "It never moves", |b| &mut b.fixed);
         tick(ui, &mut all, "Touches other things", "Without this, only the ground stops it", |b| &mut b.solid);
     }
+    light(ui, &mut all);
     head(ui, "Surface and weight");
     if !ground {
         each(ui, &mut all, "Density", " kg/m²", 1.0..=100_000.0, |b| &mut b.density);
@@ -417,6 +431,15 @@ fn link(app: &mut App, ui: &mut Ui) {
             num(ui, "Force", force, " N", 0.0..=1e9);
             degrees(ui, "Direction", angle);
             runs(ui, r, "Up key");
+        }
+        Kind::Laser { angle, color } => {
+            degrees(ui, "Direction", angle);
+            row(ui, "Colour", |ui| {
+                for (name, c) in [("White", None), ("Red", Some([0xFF, 0x3B, 0x3B])), ("Green", Some([0x4D, 0xE0, 0x5A])), ("Blue", Some([0x4C, 0x78, 0xFF]))] {
+                    ui.selectable_value(color, c, name);
+                }
+            });
+            ui.label(RichText::new("Glass bends the light and splits white into its colours.").weak());
         }
         Kind::Pen => drop(ui.label(RichText::new("Draws a line in the colour of its body.").weak())),
     }

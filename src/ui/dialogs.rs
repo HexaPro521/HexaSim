@@ -28,7 +28,7 @@ const HELP: &[(&str, &str)] = &[
     ("Move the view", "Drag with the right or middle button"),
     ("Zoom", "Mouse wheel"),
     ("Show everything", "F"),
-    ("Tools", "1 to 6, H, M, W, S, R, T, P"),
+    ("Tools", "1 to 6, H, M, W, S, R, T, P, L"),
     ("Choose several", "Shift and click, or drag a box"),
     ("Square instead of a box", "Hold Shift"),
     ("Without the grid", "Hold Alt"),

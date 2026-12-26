@@ -1,6 +1,6 @@
 # HexaSim
 
-A physics sandbox for Windows and the browser, written in Rust: draw things, connect them, pour water, press Play.
+A physics sandbox for Windows, Android and the browser, written in Rust: draw things, connect them, pour water, press Play.
 
     cargo build --release          # target/release/hexasim
     hexasim scene.hexasim
@@ -10,11 +10,13 @@ A physics sandbox for Windows and the browser, written in Rust: draw things, con
 - **Bodies**: boxes, circles and any shape drawn by hand; wood, steel, stone, rubber, ice, foam and more, or your own
   density, friction and bounce. A cut goes through anything.
 - **Connections**: hinges, motors, welds, springs, ropes, thrusters. Motors and thrusters can obey the arrow keys.
+- **Light**: lasers in white or one colour. Any body can stop light, mirror it, or bend it like glass; a prism splits
+  white light into its colours.
 - **Water**: up to 3000 drops with real pressure. Wood floats, steel sinks.
 - **Time**: play, pause, single steps, from a tenth to three times the speed, and back to the start with one key.
   While it runs, things can be pulled with the mouse and everything can be changed.
 - **To learn from**: pens that draw paths, arrows for speed, graphs of speed and height, gravity of other planets.
-- **Eight ready-made scenes**, such as dominoes, a car, a rocket and a boat.
+- **Nine ready-made scenes**, such as dominoes, a car, a rocket and a boat.
 - **Files**: its own `.hexasim`. Undo for 200 steps; unsaved work is stored every 30 seconds and offered after a crash.
 
 Press F1 for the mouse and keys.
@@ -23,7 +25,7 @@ Press F1 for the mouse and keys.
 
 - Bodies are flat and do not bend or break.
 - Water needs containers with walls thicker than about 5 cm when it moves fast.
-- No sound, no light rays, no scripts, and no files of other programs.
+- No sound, no scripts, and no files of other programs.
 
 ## Tests
 

@@ -197,6 +197,7 @@ fn begin(app: &mut App, r: Rect, at: Vec2, snap: Vec2, near: f32, shift: bool) {
         Tool::Weld => return app.connect(Kind::Weld { angle: 0.0 }, at, at),
         Tool::Thruster => return app.connect(Kind::Thruster { force: 0.0, angle: std::f32::consts::FRAC_PI_2, runs: Runs::Always }, at, at),
         Tool::Pen => return app.connect(Kind::Pen, at, at),
+        Tool::Laser => return app.connect(Kind::Laser { angle: 0.0, color: None }, at, at),
         Tool::Water => Some(Act::Water),
         Tool::Box | Tool::Circle => Some(Act::Shape { line: vec![snap] }),
         Tool::Draw | Tool::Cut | Tool::Spring | Tool::Rope => Some(Act::Shape { line: vec![at] }),
@@ -352,6 +353,8 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
     for b in &app.doc.bodies {
         let on = app.chosen.contains(&b.id);
         let c = if b.solid { col(b.color) } else { col(b.color).gamma_multiply(0.55) };
+        // Glass lets the background and the light inside show through.
+        let c = if b.light == Light::Passes { c.gamma_multiply(0.35) } else { c };
         let line = if on { edge } else { Stroke::new(1.2, col(hexa_ui::apps::mix(b.color, [0, 0, 0], 38))) };
         if b.ground() {
             // Large enough to reach over every edge of the view.
@@ -378,10 +381,19 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
             // Shows that it turns.
             p.line_segment([to(b.pos), to(b.world(Vec2::new(radius, 0.0)))], Stroke::new(1.2, line.color));
         }
+        if b.light == Light::Mirrors && !on {
+            p.add(Shape::closed_line(pts.clone(), Stroke::new(3.0, theme::MIRROR)));
+        }
         p.add(Shape::closed_line(pts, line));
         if b.fixed {
             p.circle_filled(to(b.pos), 2.5, pal.bg.gamma_multiply(0.7));
         }
+    }
+    for b in crate::light::beams(&app.doc) {
+        let c = b.color.map_or(Color32::WHITE, col);
+        let ends = [to(b.a), to(b.b)];
+        p.line_segment(ends, Stroke::new(5.0, c.gamma_multiply(0.16)));
+        p.line_segment(ends, Stroke::new(1.6, if pal.dark || b.color.is_some() { c } else { pal.dim }));
     }
     for l in &app.doc.links {
         link(app, &p, l, r, pal);
@@ -464,6 +476,12 @@ fn link(app: &App, p: &egui::Painter, l: &Link, r: Rect, pal: hexa_ui::Palette) 
                 }
             }
             p.add(Shape::convex_polygon(vec![a + d * k * 0.7, a + side * k * 0.45, a - side * k * 0.45], c, dark));
+        }
+        Kind::Laser { angle, .. } => {
+            let d = turn(Vec2::X, app.doc.get(l.a).map_or(0.0, |b| b.angle) + angle);
+            let d = vec2(d.x, -d.y);
+            let side = d.rot90() * 4.0;
+            p.add(Shape::convex_polygon(vec![a - d * 9.0 - side, a + d * 5.0 - side, a + d * 5.0 + side, a - d * 9.0 + side], c, dark));
         }
         Kind::Pen => {
             p.circle(a, 4.0, app.doc.get(l.a).map_or(c, |b| col(b.color)), line);

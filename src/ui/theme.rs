@@ -6,6 +6,8 @@ use hexa_ui::{Palette, SIM};
 pub fn get(ctx: &egui::Context) -> Palette {
     Palette::new(&SIM, ctx.global_style().visuals.dark_mode)
 }
+/// The edge of a mirror.
+pub const MIRROR: Color32 = Color32::from_rgb(0xD6, 0xE4, 0xF0);
 /// Water, and the lighter middle of each drop.
 pub const WATER: [Color32; 2] = [Color32::from_rgb(0x2B, 0x72, 0xB8), Color32::from_rgb(0x45, 0x96, 0xDC)];
 pub const FLAME: [Color32; 2] = [Color32::from_rgb(0xF0, 0x7A, 0x2A), Color32::from_rgb(0xFF, 0xD8, 0x6B)];
@@ -79,6 +81,12 @@ pub fn sign(p: &Painter, r: Rect, name: &str, c: Color32) {
         "Pen" => {
             line(&[(2.4, 13.6), (3.4, 9.8), (11.0, 2.2), (13.8, 5.0), (6.2, 12.6), (2.4, 13.6)]);
             line(&[(9.2, 4.0), (12.0, 6.8)]);
+        }
+        "Laser" => {
+            line(&[(1.5, 5.6), (7.0, 5.6), (7.0, 10.4), (1.5, 10.4), (1.5, 5.6)]);
+            line(&[(7.0, 8.0), (15.0, 8.0)]);
+            line(&[(10.4, 5.0), (12.4, 3.0)]);
+            line(&[(10.4, 11.0), (12.4, 13.0)]);
         }
         "Play" => fill(&[(4.0, 2.4), (13.4, 8.0), (4.0, 13.6)]),
         "Pause" => {

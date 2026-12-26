@@ -4,7 +4,7 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 8] = [
+pub const ALL: [(&str, fn() -> Document); 9] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
@@ -13,6 +13,7 @@ pub const ALL: [(&str, fn() -> Document); 8] = [
     ("Boat and water", boat),
     ("Rocket", rocket),
     ("Marble run", marbles),
+    ("Light and glass", light),
 ];
 
 fn v(x: f32, y: f32) -> Vec2 {
@@ -128,6 +129,24 @@ fn rocket() -> Document {
         let b = ball(&mut d, a.cos() * 6.0, 14.0 + a.sin() * 3.0, 0.7, i + 1);
         d.get_mut(b).unwrap().fixed = true;
     }
+    d
+}
+fn light() -> Document {
+    let mut d = Document::default();
+    let mut put = |b: Body, light: Light| {
+        let id = d.add(Body { fixed: true, light, ..b });
+        d.get_mut(id).unwrap().pos
+    };
+    let laser = put(Body { form: Form::Box { w: 1.0, h: 0.4 }, pos: v(-7.0, 2.2), angle: 0.42, color: COLORS[8], ..Default::default() }, Light::Stops);
+    put(Body { form: Form::Poly((0..3).map(|i| Vec2::from_angle(FRAC_PI_2 + i as f32 * TAU / 3.0) * 1.5).collect()), pos: v(-3.0, 4.0), color: COLORS[5], ..Default::default() }, Light::Passes);
+    put(Body { form: Form::Box { w: 0.3, h: 7.0 }, pos: v(5.0, 3.5), color: COLORS[9], ..Default::default() }, Light::Stops);
+    let red = put(Body { form: Form::Box { w: 1.0, h: 0.4 }, pos: v(-7.0, 7.6), color: COLORS[8], ..Default::default() }, Light::Stops);
+    // A mirror that turns by itself.
+    let m = d.add(Body { form: Form::Box { w: 2.0, h: 0.2 }, pos: v(0.0, 7.6), angle: 0.9, color: COLORS[8], light: Light::Mirrors, ..Default::default() });
+    d.connect(Kind::Hinge { motor: true, speed: 0.05, torque: 0.0, runs: Runs::Always }, v(0.0, 7.6), Vec2::ZERO);
+    debug_assert!(d.get(m).is_some());
+    d.connect(Kind::Laser { angle: 0.0, color: None }, laser, Vec2::ZERO);
+    d.connect(Kind::Laser { angle: 0.0, color: Some([0xFF, 0x3B, 0x3B]) }, red, Vec2::ZERO);
     d
 }
 fn marbles() -> Document {

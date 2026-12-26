@@ -62,6 +62,7 @@ pub enum Tool {
     Rope,
     Thruster,
     Pen,
+    Laser,
 }
 
 /// What the pointer is doing.

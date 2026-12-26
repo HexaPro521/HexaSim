@@ -14,6 +14,16 @@ pub enum Form {
     Ground,
 }
 
+/// What a body does to light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Light {
+    #[default]
+    Stops,
+    Mirrors,
+    /// Like glass.
+    Passes,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Body {
@@ -31,6 +41,7 @@ pub struct Body {
     pub density: f32,
     pub friction: f32,
     pub bounce: f32,
+    pub light: Light,
 }
 impl Default for Body {
     fn default() -> Self {
@@ -48,6 +59,7 @@ impl Default for Body {
             density: m.1,
             friction: m.2,
             bounce: m.3,
+            light: Light::Stops,
         }
     }
 }
@@ -164,6 +176,8 @@ pub enum Kind {
     Thruster { force: f32, angle: f32, runs: Runs },
     /// Draws a line where it goes.
     Pen,
+    /// Shines in the direction `angle` of its body. None is white.
+    Laser { angle: f32, color: Option<[u8; 3]> },
 }
 impl Kind {
     pub fn name(&self) -> &'static str {
@@ -175,7 +189,12 @@ impl Kind {
             Kind::Rope { .. } => "Rope",
             Kind::Thruster { .. } => "Thruster",
             Kind::Pen => "Pen",
+            Kind::Laser { .. } => "Laser",
         }
+    }
+    /// Sits on one body and connects nothing.
+    pub fn single(&self) -> bool {
+        matches!(self, Kind::Thruster { .. } | Kind::Pen | Kind::Laser { .. })
     }
     /// Holds two bodies in one place against each other.
     pub fn stiff(&self) -> bool {
@@ -249,14 +268,14 @@ impl Document {
         let a = self.get(l.a).map_or(l.pa, |b| b.world(l.pa));
         let b = match l.b {
             Some(b) => self.get(b).map_or(l.pb, |b| b.world(l.pb)),
-            None if matches!(l.kind, Kind::Thruster { .. } | Kind::Pen) => a,
+            None if l.kind.single() => a,
             None => l.pb,
         };
         [a, b]
     }
     /// Connects what is at two points. None if there is nothing to connect.
     pub fn connect(&mut self, mut kind: Kind, p: Vec2, q: Vec2) -> Option<u64> {
-        let single = matches!(kind, Kind::Thruster { .. } | Kind::Pen);
+        let single = kind.single();
         let (mut p, mut q) = (p, q);
         let (a, b) = if kind.stiff() || single {
             q = p;
@@ -427,6 +446,7 @@ impl Document {
                 Kind::Spring { length, stiffness, damping } => ok(&[*length]) && stiffness.is_finite() && damping.is_finite(),
                 Kind::Rope { length } => ok(&[*length]) && *length > 0.0,
                 Kind::Thruster { force, angle, .. } => force.is_finite() && ok(&[*angle]),
+                Kind::Laser { angle, .. } => ok(&[*angle]),
                 Kind::Pen => true,
             };
             if !numbers || !ids.contains(&l.a) || l.b.is_some_and(|b| b == l.a || !ids.contains(&b)) || !ok(&[l.pa.x, l.pa.y, l.pb.x, l.pb.y]) {

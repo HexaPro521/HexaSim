@@ -5,7 +5,7 @@ It is one of thirteen Hexa apps that look and work alike. `README.md` says what 
 
 ## Code
 - `model.rs`: the scene, connecting, cutting. `geom.rs`: outlines. `sim.rs`: moves a scene with Rapier; the water's
-  pressure is our own. `scenes.rs`: ready-made scenes. `io.rs`: `.hexasim`.
+  pressure is our own. `light.rs`: beams, mirrors and glass, worked out anew for each picture. `scenes.rs`: ready-made scenes. `io.rs`: `.hexasim`.
 - `ui/app.rs`: state, time and commands. `ui/viewport.rs`: drawing and the pointer. `ui/panels.rs`: tools and fields.
 - `desktop.rs` starts it on a computer, `ui/web.rs` with `web/bridge.js` in the browser.
 
