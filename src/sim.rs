@@ -18,6 +18,10 @@ pub struct Input {
     /// -1 for the left arrow key, 1 for the right one.
     pub turn: f32,
     pub up: bool,
+    /// Only for scripts: the other arrow key, the mouse, and whether it is pressed.
+    pub down: bool,
+    pub mouse: Vec2,
+    pub press: bool,
 }
 
 pub struct Sim {
@@ -122,7 +126,8 @@ impl Sim {
         let bodies: Vec<_> = d
             .bodies
             .iter()
-            .map(|b| {
+            .enumerate()
+            .map(|(i, b)| {
                 let still = b.fixed || b.ground();
                 let r = if still { RigidBodyBuilder::fixed() } else { RigidBodyBuilder::dynamic() };
                 let r = r.translation(b.pos).rotation(b.angle).linvel(b.vel).angvel(b.spin).linear_damping(d.air).angular_damping(d.air).ccd_enabled(!still);
@@ -133,7 +138,7 @@ impl Sim {
                         (_, true) => (THINGS, GROUND | THINGS | WATER),
                         _ => (GHOSTS, GROUND),
                     };
-                    let c = ColliderBuilder::new(s).density(b.density).friction(b.friction).restitution(b.bounce).restitution_combine_rule(CoefficientCombineRule::Max);
+                    let c = ColliderBuilder::new(s).density(b.density).friction(b.friction).restitution(b.bounce).restitution_combine_rule(CoefficientCombineRule::Max).user_data(i as u128 + 1);
                     world.insert_collider(c.collision_groups(InteractionGroups::new(own, with, InteractionTestMode::And)), Some(h));
                 }
                 h
@@ -162,9 +167,31 @@ impl Sim {
         Sim { world, bodies, drops, motors }
     }
 
+    /// Bodies that touch each other.
+    pub fn touching(&self, d: &Document) -> Vec<(u64, u64)> {
+        let body = |c| self.world.colliders.get(c).and_then(|c| d.bodies.get((c.user_data as usize).wrapping_sub(1))).map(|b| b.id);
+        let near = self.world.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact());
+        near.filter_map(|p| Some((body(p.collider1)?, body(p.collider2)?))).collect()
+    }
+    /// Takes over the place and speed of a body that a script has moved.
+    pub fn put(&mut self, d: &Document, id: u64) {
+        let Some(i) = d.bodies.iter().position(|b| b.id == id) else { return };
+        let b = &d.bodies[i];
+        let Some(r) = self.bodies.get(i).and_then(|h| self.world.bodies.get_mut(*h)) else { return };
+        r.set_position(Pose::new(b.pos, b.angle), true);
+        r.set_linvel(b.vel, true);
+        r.set_angvel(b.spin, true);
+    }
+
     /// Goes on by one step. The document must be the one it was made from. Returns false if something
     /// has left the world and a new `Sim` is needed.
     pub fn step(&mut self, d: &mut Document, input: &Input) -> bool {
+        if self.world.gravity != d.gravity {
+            self.world.gravity = d.gravity;
+            for h in &self.bodies {
+                self.world.bodies[*h].wake_up(true);
+            }
+        }
         // Drops that were added since.
         for w in &d.water[self.drops.len().min(d.water.len())..] {
             let (b, c) = drop_body(w, d.air);

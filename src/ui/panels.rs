@@ -74,6 +74,9 @@ pub fn menu(app: &mut App, ui: &mut Ui) {
             if item(ui, true, "Show everything", "F") {
                 app.fit = true;
             }
+            if item(ui, true, if app.code { "Hide the code" } else { "Show the code" }, "Ctrl+E") {
+                app.code = !app.code;
+            }
             ui.separator();
             ui.checkbox(&mut app.settings.grid, "Grid");
             ui.checkbox(&mut app.settings.snap, "Snap to the grid");
@@ -161,6 +164,12 @@ pub fn toolbar(app: &mut App, ui: &mut Ui) {
                 if tile(ui, name, tip, app.tool == *t).clicked() {
                     app.tool = *t;
                 }
+            }
+        }
+        if !app.narrow {
+            ui.separator();
+            if tile(ui, "Code", "Make things happen with a few lines of code (Ctrl+E)", app.code).clicked() {
+                app.code = !app.code;
             }
         }
     });
@@ -325,6 +334,12 @@ fn bodies(app: &mut App, ui: &mut Ui) {
         Form::Ground => "Ground".into(),
     };
     head(ui, &name);
+    if one {
+        row(ui, "Name", |ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut all[0].name).char_limit(60).hint_text("For the code").desired_width(f32::INFINITY));
+            named(&r, "Name");
+        });
+    }
     look(ui, &mut all);
     if !ground {
         tick(ui, &mut all, "Fixed in place", "It never moves", |b| &mut b.fixed);
@@ -476,8 +491,12 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
         }
         if app.narrow {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.selectable_label(app.sheet, "Properties").clicked() {
-                    app.sheet = !app.sheet;
+                if ui.selectable_label(app.sheet && !app.code, "Properties").clicked() {
+                    app.sheet = !app.sheet || app.code;
+                    app.code = false;
+                }
+                if ui.selectable_label(app.code, "Code").clicked() {
+                    app.code = !app.code;
                 }
                 let t = app.toast.as_ref().map_or(format!("{:.1} s", app.time), |t| t.0.clone());
                 ui.add(egui::Label::new(RichText::new(t).weak().small()).truncate());

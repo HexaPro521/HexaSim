@@ -1,6 +1,7 @@
 //! The user interface.
 
 pub mod app;
+pub mod code;
 pub mod dialogs;
 pub mod gpu;
 pub mod motion;
@@ -87,19 +88,24 @@ impl Gui {
             Panel::top("menu").frame(bar(6, 2)).show(ui, |ui| hexa_ui::swipe(ui, "menu", |ui| panels::menu(app, ui)));
             Panel::bottom("time").frame(bar(8, 0)).exact_size(46.0).show(ui, |ui| panels::bar(app, ui));
             Panel::bottom("tools").frame(bar(6, 4)).show(ui, |ui| hexa_ui::swipe(ui, "tools", |ui| panels::toolbar(app, ui)));
-            if app.sheet {
+            if app.code {
+                Panel::bottom("code").frame(bar(8, 6)).exact_size(ctx.content_rect().height() * 0.5).resizable(false).show(ui, |ui| code::show(app, ui));
+            } else if app.sheet {
                 Panel::bottom("sheet").frame(bar(12, 8)).exact_size(ctx.content_rect().height() * 0.4).resizable(false).show(ui, |ui| panels::properties(app, ui));
             }
         } else {
             Panel::top("menu").frame(bar(6, 2)).show(ui, |ui| panels::menu(app, ui));
             Panel::top("tools").frame(bar(6, 4)).show(ui, |ui| panels::toolbar(app, ui));
             Panel::bottom("time").frame(bar(8, 0)).exact_size(42.0).show(ui, |ui| panels::bar(app, ui));
+            if app.code {
+                Panel::left("code").frame(bar(8, 6)).default_size(400.0).size_range(260.0..=800.0).show(ui, |ui| code::show(app, ui));
+            }
             Panel::right("properties").frame(bar(10, 8)).default_size(250.0).size_range(220.0..=420.0).show(ui, |ui| panels::properties(app, ui));
         }
         egui::CentralPanel::no_frame().show(ui, |ui| viewport::show(app, ui));
         dialogs::show(app, &ctx);
         #[cfg(target_arch = "wasm32")]
-        web::can_go_back(app.dialog != dialogs::Dialog::None || (app.narrow && app.sheet) || egui::Popup::is_any_open(&ctx));
+        web::can_go_back(app.dialog != dialogs::Dialog::None || (app.narrow && (app.sheet || app.code)) || egui::Popup::is_any_open(&ctx));
 
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.presses += 1;
@@ -158,6 +164,9 @@ fn keys(app: &mut App, ctx: &egui::Context) {
     if hit(Modifiers::NONE, Key::F1) {
         app.dialog = dialogs::Dialog::Help;
     }
+    if hit(ctrl, Key::E) {
+        app.code = !app.code;
+    }
     if ctx.text_edit_focused() {
         app.input = Default::default();
         return;
@@ -193,6 +202,7 @@ fn keys(app: &mut App, ctx: &egui::Context) {
         app.paste(None);
     }
     // Before the letters, because these may be held.
+    app.input.down = ctx.input(|i| i.key_down(Key::ArrowDown));
     (app.input.turn, app.input.up) = ctx.input(|i| ((i.key_down(Key::ArrowRight) as i32 - i.key_down(Key::ArrowLeft) as i32) as f32, i.key_down(Key::ArrowUp)));
     let hit = |k| hit(Modifiers::NONE, k);
     if hit(Key::Space) {
@@ -211,8 +221,8 @@ fn keys(app: &mut App, ctx: &egui::Context) {
             app.tool = t.0;
         }
     }
-    if app.narrow && app.sheet && hit(Key::Escape) {
-        app.sheet = false;
+    if app.narrow && (app.sheet || app.code) && hit(Key::Escape) {
+        (app.sheet, app.code) = (false, false);
     } else if hit(Key::Escape) {
         if app.act.take().is_none() && app.tool == Tool::Move {
             (app.chosen, app.link) = (vec![], None);

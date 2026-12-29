@@ -16,16 +16,32 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
 - **Time**: play, pause, single steps, from a tenth to three times the speed, and back to the start with one key.
   While it runs, things can be pulled with the mouse and everything can be changed.
 - **To learn from**: pens that draw paths, arrows for speed, graphs of speed and height, gravity of other planets.
-- **Nine ready-made scenes**, such as dominoes, a car, a rocket and a boat.
+- **Code**: a small language makes things, moves them and reacts to clicks, keys, time and crashes. The editor colours it,
+  marks the line with a mistake and lists all commands. Code can only touch its own scene, and is stopped if it never ends.
+- **Twelve ready-made scenes**, such as dominoes, a car, a rocket and a boat. Three show what code can do: two games and fireworks.
 - **Files**: its own `.hexasim`. Undo for 200 steps; unsaved work is stored every 30 seconds and offered after a crash.
 
 Press F1 for the mouse and keys.
+
+## Code
+
+Open it with Ctrl+E or **Code**, write, and press Play. **Commands** next to the editor lists everything there is.
+
+    let ball = circle(0, 6, 0.5);
+    ball.material = "rubber";
+    let hits = 0;
+    on_hit(|a, b| { hits += 1; show("Hits: " + hits); });
+    on_click(|x, y| { box(x, y, 1, 1); });
+    on_step(|| { if key("right") { ball.push(4000, 0); } });
+
+A body that was drawn by hand can get a name under Properties; `find("name")` gives it to the code. The language is
+[Rhai](https://rhai.rs/book/language/).
 
 ## Limits
 
 - Bodies are flat and do not bend or break.
 - Water needs containers with walls thicker than about 5 cm when it moves fast.
-- No sound, no scripts, and no files of other programs.
+- No sound, and no files of other programs.
 
 ## Tests
 
@@ -35,7 +51,7 @@ Press F1 for the mouse and keys.
 
 `..\release.ps1 HexaSim` makes them; they go to `Releases\HexaSim\<version>`. `web/build.sh` builds the website into
 `dist/web`. The look is shared: change it in `Shared\hexa-ui`, then run `Shared\sync.ps1`.
-The physics engine is [Rapier](https://rapier.rs) (Apache-2.0).
+The physics engine is [Rapier](https://rapier.rs) (Apache-2.0), and the code runs with [Rhai](https://rhai.rs) (MIT or Apache-2.0).
 
 ## Licence
 

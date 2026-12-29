@@ -42,6 +42,9 @@ pub struct Body {
     pub friction: f32,
     pub bounce: f32,
     pub light: Light,
+    /// How scripts find it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 impl Default for Body {
     fn default() -> Self {
@@ -60,6 +63,7 @@ impl Default for Body {
             friction: m.2,
             bounce: m.3,
             light: Light::Stops,
+            name: String::new(),
         }
     }
 }
@@ -222,6 +226,7 @@ pub struct Drop {
 }
 pub const MAX_DROPS: usize = 3000;
 const MAX_BODIES: usize = 5000;
+pub const MAX_CODE: usize = 200_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -233,11 +238,14 @@ pub struct Document {
     /// How much the air slows things down.
     pub air: f32,
     pub next: u64,
+    /// Runs with Play: see `script.rs`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
 }
 impl Default for Document {
     /// Flat ground to build on.
     fn default() -> Self {
-        let mut d = Document { bodies: vec![], links: vec![], water: vec![], gravity: Vec2::new(0.0, -9.81), air: 0.02, next: 1 };
+        let mut d = Document { bodies: vec![], links: vec![], water: vec![], gravity: Vec2::new(0.0, -9.81), air: 0.02, next: 1, code: String::new() };
         d.add(Body { form: Form::Ground, fixed: true, color: COLORS[9], friction: 0.7, bounce: 0.2, ..Default::default() });
         d
     }
@@ -423,7 +431,7 @@ impl Document {
     pub fn check(&mut self) -> Result<(), String> {
         let bad = || "The file is damaged.".to_string();
         let ok = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() < 1e7);
-        if self.bodies.len() > MAX_BODIES || self.links.len() > MAX_BODIES || self.water.len() > MAX_DROPS || !ok(&[self.gravity.x, self.gravity.y, self.air]) {
+        if self.bodies.len() > MAX_BODIES || self.links.len() > MAX_BODIES || self.water.len() > MAX_DROPS || self.code.len() > MAX_CODE || !ok(&[self.gravity.x, self.gravity.y, self.air]) {
             return Err(bad());
         }
         let mut ids = std::collections::HashSet::new();

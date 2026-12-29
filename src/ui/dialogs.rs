@@ -32,6 +32,7 @@ const HELP: &[(&str, &str)] = &[
     ("Choose several", "Shift and click, or drag a box"),
     ("Square instead of a box", "Hold Shift"),
     ("Without the grid", "Hold Alt"),
+    ("Code of the scene", "Ctrl+E"),
     ("Undo, redo", "Ctrl+Z, Ctrl+Y"),
     ("Copy, paste, duplicate, delete", "Ctrl+C, Ctrl+V, Ctrl+D, Delete"),
     ("New, open, save, save as", "Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S"),

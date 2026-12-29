@@ -8,6 +8,7 @@ use super::web::{self, Recovery};
 use crate::geom::{Outline, Vec2};
 use crate::io;
 use crate::model::*;
+use crate::script::{Change, Fault, Script};
 use crate::sim::{Input, STEP, Sim};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -108,6 +109,13 @@ pub struct App {
     /// The scene as it was when Play was pressed, and its number.
     start: Option<(Document, u64)>,
     sim: Option<Sim>,
+    script: Option<Script>,
+    /// What is wrong with the code, what it printed, and its large words.
+    pub fault: Option<Fault>,
+    pub said: VecDeque<String>,
+    pub words: String,
+    /// The button of the mouse is down in the scene.
+    pub down: bool,
     /// Time that was not simulated yet, and how long the scene has run.
     behind: f32,
     pub time: f32,
@@ -148,6 +156,9 @@ pub struct App {
     pub dialog: Dialog,
     /// On a phone: whether the properties are shown.
     pub sheet: bool,
+    /// Whether the code is shown, and whether its commands are instead.
+    pub code: bool,
+    pub commands: bool,
     pub narrow: bool,
     pub toast: Option<(String, f64)>,
     pub now: f64,
@@ -166,6 +177,11 @@ impl App {
             speed: 1.0,
             start: None,
             sim: None,
+            script: None,
+            fault: None,
+            said: VecDeque::new(),
+            words: String::new(),
+            down: false,
             behind: 0.0,
             time: 0.0,
             input: Input::default(),
@@ -196,6 +212,8 @@ impl App {
             recovery: None,
             dialog: Dialog::None,
             sheet: false,
+            code: false,
+            commands: false,
             narrow: false,
             toast: None,
             now: 0.0,
@@ -297,6 +315,10 @@ impl App {
         self.prev = s.doc.clone();
         (self.doc, self.rev, self.start, self.last_key) = (s.doc, s.rev, s.start, None);
         (self.playing, self.act, self.sim) = (false, None, None);
+        if self.start.is_none() {
+            self.script = None;
+            self.words.clear();
+        }
         self.trails.clear();
         self.forget();
     }
@@ -305,11 +327,47 @@ impl App {
 
     pub fn play(&mut self, on: bool) {
         self.commit(None);
+        if on && self.start.is_some() && self.script.is_none() && !self.doc.code.trim().is_empty() {
+            // After a mistake, or after Undo went back into an old run.
+            self.reset();
+        }
         if on && self.start.is_none() {
             self.start = Some((self.doc.clone(), self.rev));
             self.time = 0.0;
+            self.fault = None;
+            self.said.clear();
+            self.words.clear();
+            if !self.doc.code.trim().is_empty() {
+                let code = self.doc.code.clone();
+                match Script::start(&code, &mut self.doc, &self.input, web_time().to_bits()) {
+                    Ok(s) => {
+                        self.script = Some(s);
+                        self.heard();
+                        self.prev.clone_from(&self.doc);
+                        (self.sim, self.act) = (None, None);
+                    }
+                    Err(f) => {
+                        self.reset();
+                        self.wrong(f);
+                        return;
+                    }
+                }
+            }
         }
         (self.playing, self.behind, self.act) = (on, 0.0, None);
+    }
+    /// Takes over what the script says.
+    fn heard(&mut self) {
+        let Some(s) = &self.script else { return };
+        self.said.extend(s.said());
+        while self.said.len() > 200 {
+            self.said.pop_front();
+        }
+        self.words = s.text();
+    }
+    fn wrong(&mut self, f: Fault) {
+        (self.fault, self.playing, self.script, self.sim) = (Some(f), false, None, None);
+        (self.code, self.commands) = (true, false);
     }
     pub fn started(&self) -> bool {
         self.start.is_some()
@@ -329,7 +387,8 @@ impl App {
         }
         // Changes made on the way can be brought back with Undo.
         self.commit(None);
-        (self.start, self.playing, self.act, self.sim, self.time) = (None, false, None, None, 0.0);
+        (self.start, self.playing, self.act, self.sim, self.script, self.time) = (None, false, None, None, None, 0.0);
+        self.words.clear();
         self.trails.clear();
         self.graph.clear();
         self.forget();
@@ -342,12 +401,17 @@ impl App {
         // A slow computer shows slow motion instead of a jump.
         self.behind += seconds.min(0.05) * self.speed;
         let clock = web_time();
-        while self.behind >= STEP {
+        let any = self.behind >= STEP;
+        while self.behind >= STEP && self.playing {
             self.behind -= STEP;
             self.step();
             if web_time() - clock > 0.04 {
                 self.behind = 0.0;
             }
+        }
+        // A short click lasts until the script has seen it.
+        if any && !self.down {
+            self.input.press = false;
         }
     }
     /// One step of the simulation.
@@ -358,6 +422,25 @@ impl App {
             self.forget();
         }
         self.time += STEP;
+        if let Some(s) = &mut self.script {
+            let near = match &self.sim {
+                Some(sim) if s.feels() => sim.touching(&self.doc),
+                _ => vec![],
+            };
+            match s.step(&mut self.doc, &self.input, near) {
+                Ok(Change { built: true, .. }) => {
+                    self.sim = None;
+                    self.forget();
+                }
+                Ok(c) => {
+                    if let Some(sim) = &mut self.sim {
+                        c.moved.iter().for_each(|i| sim.put(&self.doc, *i));
+                    }
+                }
+                Err(f) => self.wrong(f),
+            }
+            self.heard();
+        }
         self.prev.clone_from(&self.doc);
         for l in self.doc.links.iter().filter(|l| l.kind == Kind::Pen) {
             let p = self.doc.ends(l)[0];
@@ -474,9 +557,14 @@ impl App {
             Next::Scene(i) => {
                 let (name, make) = crate::scenes::ALL[i];
                 self.set(make(), None);
+                // On a phone it would cover the scene.
+                self.code = !self.doc.code.is_empty() && !self.narrow;
+                self.commands = false;
                 self.say(match name {
                     "Car on hills" => "Press Space, then drive with the left and right arrow keys".into(),
                     "Rocket" => "Press Space, then fly with the up arrow key".to_string(),
+                    "Catch the balls" => "Press Space, then catch with the left and right arrow keys".into(),
+                    "Knock it down" => "Press Space, then click to throw a ball".into(),
                     _ => format!("{name}: press Space to start"),
                 });
             }
@@ -493,7 +581,10 @@ impl App {
         self.rev = self.next_rev;
         self.next_rev += 1;
         self.saved = self.rev;
-        (self.start, self.sim, self.playing, self.act, self.time) = (None, None, false, None, 0.0);
+        (self.start, self.sim, self.script, self.playing, self.act, self.time) = (None, None, None, false, None, 0.0);
+        self.fault = None;
+        self.said.clear();
+        self.words.clear();
         (self.chosen, self.link, self.tool) = (vec![], None, Tool::Move);
         self.trails.clear();
         self.graph.clear();

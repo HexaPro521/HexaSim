@@ -52,11 +52,58 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if let Some(at) = at {
         act(app, ui, &view, r, at);
     }
+    app.input.mouse = at.unwrap_or(app.input.mouse);
+    // For scripts. The tools that draw keep their clicks.
+    let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+    app.down = down && view.is_pointer_button_down_on();
+    if pressed && view.hovered() && app.playing && app.tool == Tool::Move {
+        app.input.press = true;
+    }
     app.input.hold = match (&app.act, at) {
         (Some(Act::Hold { id, on }), Some(at)) if app.playing => Some((*id, *on, at)),
         _ => None,
     };
     draw(app, ui, r, at.filter(|_| view.hovered() || app.act.is_some()));
+    if !app.words.is_empty() {
+        let size = (r.width() / 14.0).clamp(20.0, 34.0);
+        let font = egui::FontId::new(size, egui::FontFamily::Name(hexa_ui::BOLD.into()));
+        let g = ui.painter().layout(app.words.clone(), font, theme::get(ui.ctx()).text, r.width() - 24.0);
+        ui.painter_at(r).galley(Pos2::new(r.center().x - g.size().x / 2.0, r.top() + 14.0), g, Color32::WHITE);
+    }
+    if hexa_ui::touched(ui.ctx()) && app.playing {
+        pad(app, ui, r);
+    }
+}
+
+/// Arrow keys for fingers, if the scene uses them.
+fn pad(app: &mut App, ui: &mut Ui, r: Rect) {
+    let keys = |k: &Kind| matches!(k, Kind::Hinge { runs: Runs::Keys, motor: true, .. });
+    let code = |k: &str| app.doc.code.contains(&format!("\"{k}\""));
+    let side = app.doc.links.iter().any(|l| keys(&l.kind)) || code("left") || code("right");
+    let up = app.doc.links.iter().any(|l| matches!(l.kind, Kind::Thruster { runs: Runs::Keys, .. })) || code("up");
+    let down = code("down");
+    let (y, k) = (r.bottom() - 44.0, 64.0);
+    let all = [("Left", side, r.left() + 44.0, y, -1.0), ("Right", side, r.left() + 44.0 + k, y, 1.0), ("Up", up, r.right() - 44.0, y - if down { k } else { 0.0 }, 0.0), ("Down", down, r.right() - 44.0, y, 0.0)];
+    let pal = theme::get(ui.ctx());
+    for (name, _, x, y, turn) in all.into_iter().filter(|a| a.1) {
+        let c = Pos2::new(x, y);
+        let b = ui.interact(Rect::from_center_size(c, vec2(56.0, 56.0)), Id::unique(name), Sense::drag());
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        let on = b.is_pointer_button_down_on();
+        ui.painter().circle(c, 27.0, if on { pal.accent.gamma_multiply(0.5) } else { pal.panel.gamma_multiply(0.8) }, Stroke::new(1.0, pal.line));
+        let d = match name {
+            "Left" => vec2(-1.0, 0.0),
+            "Right" => vec2(1.0, 0.0),
+            "Up" => vec2(0.0, -1.0),
+            _ => vec2(0.0, 1.0),
+        } * 10.0;
+        ui.painter().add(Shape::convex_polygon(vec![c + d, c + d.rot90() * 0.8 - d * 0.5, c - d.rot90() * 0.8 - d * 0.5], pal.text, Stroke::NONE));
+        if on {
+            app.input.turn += turn;
+            app.input.up |= name == "Up";
+            app.input.down |= name == "Down";
+        }
+    }
 }
 
 fn fit(app: &mut App, r: Rect) {

@@ -4,7 +4,7 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 9] = [
+pub const ALL: [(&str, fn() -> Document); 12] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
@@ -14,6 +14,10 @@ pub const ALL: [(&str, fn() -> Document); 9] = [
     ("Rocket", rocket),
     ("Marble run", marbles),
     ("Light and glass", light),
+    // These run code.
+    ("Catch the balls", catch),
+    ("Knock it down", knock),
+    ("Fireworks", fireworks),
 ];
 
 fn v(x: f32, y: f32) -> Vec2 {
@@ -36,6 +40,45 @@ fn of(d: &mut Document, id: u64, material: usize) -> &mut Body {
 }
 const HINGE: Kind = Kind::Hinge { motor: false, speed: 1.0, torque: 0.0, runs: Runs::Always };
 
+fn catch() -> Document {
+    let mut d = Document::default();
+    let o = vec![v(-1.2, 1.2), v(-1.0, 0.1), v(1.0, 0.1), v(1.2, 1.2), v(1.0, 1.2), v(0.85, 0.3), v(-0.85, 0.3), v(-1.0, 1.2)];
+    let b = poly(&mut d, o, 5);
+    let b = d.get_mut(b).unwrap();
+    (b.name, b.fixed) = ("basket".into(), true);
+    for x in [-7.2, 7.2] {
+        let w = rect(&mut d, x, 5.0, 0.2, 10.0, 9);
+        d.get_mut(w).unwrap().fixed = true;
+    }
+    d.code = include_str!("scenes/catch.rhai").replace('\r', "");
+    d
+}
+fn knock() -> Document {
+    let mut d = Document::default();
+    let post = rect(&mut d, -9.0, 1.0, 0.6, 2.0, 9);
+    d.get_mut(post).unwrap().fixed = true;
+    for row in 0..6 {
+        for i in 0..3 {
+            let b = rect(&mut d, 5.0 + i as f32 * 1.05, 0.5 + row as f32, 1.0, 1.0, row % 2 * 2);
+            d.get_mut(b).unwrap().name = if row > 0 { "block" } else { "foot" }.into();
+        }
+    }
+    d.code = include_str!("scenes/knock.rhai").replace('\r', "");
+    d
+}
+fn fireworks() -> Document {
+    let mut d = Document::default();
+    for x in [-9.0, 9.0] {
+        let b = rect(&mut d, x, 0.25, 1.0, 0.5, 9);
+        d.get_mut(b).unwrap().fixed = true;
+    }
+    // A mark for the view.
+    let top = rect(&mut d, 0.0, 12.0, 0.1, 0.1, 9);
+    let top = d.get_mut(top).unwrap();
+    (top.fixed, top.solid) = (true, false);
+    d.code = include_str!("scenes/fireworks.rhai").replace('\r', "");
+    d
+}
 fn dominoes() -> Document {
     let mut d = Document::default();
     for i in 0..24 {

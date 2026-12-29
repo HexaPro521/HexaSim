@@ -270,6 +270,105 @@ fn files_keep_the_start_and_unsaved_work_is_asked_for() {
 }
 
 #[test]
+fn code_runs_with_play() {
+    let mut h = start();
+    press(&mut h, "Code");
+    h.get_by_label("Code of the scene").focus();
+    h.run_steps(2);
+    h.event(Event::Text("let b = circle(0, 5, 0.5);\nb.vx = 3;\nshow(\"Hi\");\non_click(|x, y| { box(x, y, 1, 1); });".into()));
+    h.run_steps(3);
+    assert!(app(&mut h).dirty() && app(&mut h).doc.code.starts_with("let b"));
+    press(&mut h, "Play");
+    h.run_steps(30);
+    let a = app(&mut h);
+    assert!(a.fault.is_none(), "{:?}", a.fault);
+    assert_eq!((a.doc.bodies.len(), a.words.as_str()), (2, "Hi"));
+    assert!(a.doc.bodies[1].pos.x > 1.0);
+    let p = at(&mut h, -3.0, 6.0);
+    click(&mut h, p, Modifiers::NONE);
+    assert_eq!(app(&mut h).doc.bodies.len(), 3);
+    shot(&mut h, "code");
+    // Undo of the typing is one step, and Play leaves none.
+    key(&mut h, Modifiers::COMMAND, Key::R);
+    assert_eq!(app(&mut h).doc.bodies.len(), 1);
+    assert!(!app(&mut h).started() && app(&mut h).words.is_empty());
+    // New code while it runs goes back to the start.
+    app(&mut h).play(true);
+    h.run_steps(5);
+    h.get_by_label("Code of the scene").focus();
+    h.run_steps(2);
+    h.event(Event::Text("oops".into()));
+    h.run_steps(3);
+    let a = app(&mut h);
+    assert!(!a.started() && a.doc.bodies.len() == 1 && a.doc.code.contains("oops"));
+    press(&mut h, "Play");
+    let a = app(&mut h);
+    assert!(a.fault.is_some() && !a.playing && a.doc.bodies.len() == 1);
+    shot(&mut h, "code-mistake");
+    press(&mut h, "Commands");
+    shot(&mut h, "code-commands");
+    // On a phone.
+    h.set_size(vec2(390.0, 800.0));
+    h.run_steps(4);
+    press(&mut h, "Editor");
+    shot(&mut h, "phone-code");
+    for n in ["Play", "Properties", "Code"] {
+        for r in h.get_all_by_label(n) {
+            assert!(r.rect().left() >= 0.0 && r.rect().right() <= 390.0, "{n}");
+        }
+    }
+}
+
+#[test]
+fn a_game_on_a_phone() {
+    let mut h = start();
+    h.set_size(vec2(390.0, 800.0));
+    h.run_steps(4);
+    scene(&mut h, "Catch the balls");
+    hexa_ui::touch(&h.ctx.clone(), true);
+    assert!(!app(&mut h).code);
+    press(&mut h, "Play");
+    h.run_steps(5);
+    let x = app(&mut h).doc.bodies[1].pos.x;
+    let p = h.get_by_label("Right").rect().center();
+    h.event(Event::PointerMoved(p));
+    h.run_steps(1);
+    button(&mut h, p, true, Modifiers::NONE);
+    h.run_steps(30);
+    shot(&mut h, "phone-game");
+    button(&mut h, p, false, Modifiers::NONE);
+    assert!(app(&mut h).doc.bodies[1].pos.x > x + 2.0);
+}
+
+#[test]
+fn the_games_in_the_menu_can_be_played() {
+    let mut h = start();
+    scene(&mut h, "Knock it down");
+    play(&mut h, 0.5);
+    let p = at(&mut h, 4.0, 4.0);
+    click(&mut h, p, Modifiers::NONE);
+    h.run_steps(300);
+    let a = app(&mut h);
+    assert!(a.fault.is_none() && a.words.contains("Balls: 1"), "{:?} {}", a.fault, a.words);
+    shot(&mut h, "knock");
+    scene(&mut h, "Catch the balls");
+    let x = app(&mut h).doc.bodies[1].pos.x;
+    play(&mut h, 0.2);
+    h.key_down(Key::ArrowLeft);
+    h.run_steps(40);
+    h.key_up(Key::ArrowLeft);
+    assert!(app(&mut h).doc.bodies[1].pos.x < x - 2.0);
+    h.run_steps(400);
+    assert!(app(&mut h).fault.is_none(), "{:?}", app(&mut h).fault);
+    shot(&mut h, "catch");
+    scene(&mut h, "Fireworks");
+    play(&mut h, 4.0);
+    let a = app(&mut h);
+    assert!(a.fault.is_none() && a.doc.bodies.len() > 10, "{:?}", a.fault);
+    shot(&mut h, "fireworks");
+}
+
+#[test]
 fn a_full_pool_is_fast_enough() {
     let mut d = Document::default();
     for i in 0..MAX_DROPS {
