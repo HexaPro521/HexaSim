@@ -199,6 +199,34 @@ fn choose_move_turn_copy_and_delete() {
 }
 
 #[test]
+fn a_rope_breaks() {
+    let mut h = start();
+    press(&mut h, "Circle");
+    line(&mut h, (0.0, 3.0), (0.4, 3.0));
+    press(&mut h, "Rope");
+    line(&mut h, (0.0, 3.0), (0.0, 5.0));
+    let check = h.get_by_label("Can break");
+    check.click();
+    h.run_steps(3);
+    let some = app(&mut h).doc.links[0].breaks.unwrap();
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    play(&mut h, 1.0);
+    let a = app(&mut h);
+    let id = a.doc.links[0].id;
+    assert!(a.load(id).unwrap() * 2.0 < some);
+    a.link = Some(id);
+    h.run_steps(2);
+    shot(&mut h, "load");
+    app(&mut h).doc.links[0].breaks = Some(1.0);
+    h.run_steps(30);
+    assert!(app(&mut h).doc.links.is_empty());
+    shot(&mut h, "broken");
+    scene(&mut h, "Weak bridge");
+    play(&mut h, 3.6);
+    shot(&mut h, "bridge down");
+}
+
+#[test]
 fn every_scene_runs() {
     let mut h = start();
     for (name, _) in hexasim::scenes::ALL {

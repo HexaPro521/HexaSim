@@ -30,6 +30,8 @@ pub struct Sim {
     drops: Vec<RigidBodyHandle>,
     /// Hinges with a motor: their number in the document.
     motors: Vec<(usize, ImpulseJointHandle)>,
+    /// All connections that carry something: their number in the document and the force on them now.
+    loads: Vec<(usize, ImpulseJointHandle, f32)>,
 }
 
 const GROUND: Group = Group::GROUP_1;
@@ -146,7 +148,7 @@ impl Sim {
             .collect();
         let back = world.insert_body(RigidBodyBuilder::fixed());
         let find = |id: u64| d.bodies.iter().position(|b| b.id == id).map(|i| bodies[i]);
-        let mut motors = vec![];
+        let (mut motors, mut loads) = (vec![], vec![]);
         for (i, l) in d.links.iter().enumerate() {
             let Some(a) = find(l.a) else { continue };
             let Some(b) = l.b.map_or(Some(back), find) else { continue };
@@ -159,14 +161,19 @@ impl Sim {
                 Kind::Thruster { .. } | Kind::Pen | Kind::Laser { .. } => continue,
             };
             let h = world.insert_impulse_joint(b, a, joint);
+            loads.push((i, h, 0.0));
             if matches!(l.kind, Kind::Hinge { motor: true, .. }) {
                 motors.push((i, h));
             }
         }
         let drops = d.water.iter().map(|w| drop_body(w, d.air)).map(|(b, c)| world.insert(b, c).0).collect();
-        Sim { world, bodies, drops, motors }
+        Sim { world, bodies, drops, motors, loads }
     }
 
+    /// The force on a connection in newtons.
+    pub fn load(&self, d: &Document, id: u64) -> Option<f32> {
+        self.loads.iter().find(|l| d.links.get(l.0).is_some_and(|k| k.id == id)).map(|l| l.2)
+    }
     /// Bodies that touch each other.
     pub fn touching(&self, d: &Document) -> Vec<(u64, u64)> {
         let body = |c| self.world.colliders.get(c).and_then(|c| d.bodies.get((c.user_data as usize).wrapping_sub(1))).map(|b| b.id);
@@ -184,7 +191,7 @@ impl Sim {
     }
 
     /// Goes on by one step. The document must be the one it was made from. Returns false if something
-    /// has left the world and a new `Sim` is needed.
+    /// has left the world or a connection broke, and a new `Sim` is needed.
     pub fn step(&mut self, d: &mut Document, input: &Input) -> bool {
         if self.world.gravity != d.gravity {
             self.world.gravity = d.gravity;
@@ -247,7 +254,20 @@ impl Sim {
         }
         self.world.step();
 
-        let mut whole = true;
+        // The impulses are those of one of the parts that a step is made of.
+        let parts = self.world.integration_parameters.num_solver_iterations as f32;
+        for (_, h, load) in &mut self.loads {
+            let Some(j) = self.world.impulse_joints.get(*h) else { continue };
+            // Ropes and springs keep their share apart from the rest.
+            let part = |a: usize| j.impulses[a] + j.data.limits[a].impulse + j.data.motors[a].impulse;
+            let now = Vec2::new(part(0), part(1)).length() * parts / STEP;
+            // The mean of a moment, because single steps jump. Real blows still count.
+            *load += (now - *load) * 0.35;
+        }
+        let broken: Vec<u64> = self.loads.iter().filter_map(|l| d.links.get(l.0).filter(|k| k.breaks.is_some_and(|b| l.2 > b))).map(|k| k.id).collect();
+
+        let mut whole = broken.is_empty();
+        d.links.retain(|l| !broken.contains(&l.id));
         for (b, h) in d.bodies.iter_mut().zip(&self.bodies) {
             let r = &self.world.bodies[*h];
             if r.is_dynamic() {
@@ -262,7 +282,9 @@ impl Sim {
         }
         if !whole {
             let gone: Vec<u64> = d.bodies.iter().filter(|b| !near(b.pos)).map(|b| b.id).collect();
-            d.remove(&gone);
+            if !gone.is_empty() {
+                d.remove(&gone);
+            }
             d.water.retain(|w| near(w.p));
         }
         whole
@@ -396,6 +418,48 @@ mod tests {
         d.get_mut(id).unwrap().angle = 0.0;
         run(&mut d, 1.0, Input { up: true, ..Default::default() });
         assert!(d.get(id).unwrap().pos.y > y + 1.0);
+    }
+    #[test]
+    fn connections_break_under_load() {
+        let weight = 1000.0 * 0.6 * 9.81;
+        for kind in [HINGE, Kind::Weld { angle: 0.0 }, Kind::Rope { length: 0.0 }, Kind::Spring { length: 0.0, stiffness: 0.0, damping: 0.0 }] {
+            for (breaks, holds) in [(None, true), (Some(weight * 2.4), true), (Some(weight * 0.7), false)] {
+                let mut d = Document::default();
+                let id = d.add(Body { density: 1000.0, ..body(Form::Box { w: 1.0, h: 0.6 }, 0.0, 6.0) });
+                // A spring swings to twice the weight before it hangs still.
+                // Hinges and welds hold at one point, the others above it.
+                let up = if kind.stiff() { 6.0 } else { 7.0 };
+                let l = d.connect(kind.clone(), Vec2::new(0.0, 6.0), Vec2::new(0.0, up)).unwrap();
+                d.links[0].breaks = breaks;
+                let mut s = Sim::new(&d);
+                for _ in 0..600 {
+                    if !s.step(&mut d, &Input::default()) {
+                        s = Sim::new(&d);
+                    }
+                }
+                let y = d.get(id).unwrap().pos.y;
+                assert_eq!((d.links.len() == 1, y > 3.0), (holds, holds), "{kind:?} {breaks:?} {y} {:?}", s.load(&d, l));
+                if holds {
+                    let load = s.load(&d, l).unwrap();
+                    assert!((load - weight).abs() < weight * 0.05, "{kind:?} {load} {weight}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_bridge_holds_the_first_and_not_the_last() {
+        let mut d = crate::scenes::ALL.iter().find(|s| s.0 == "Weak bridge").unwrap().1();
+        let all = d.links.len();
+        let mut s = Sim::new(&d);
+        for i in 0..(8.0 / STEP) as usize {
+            if !s.step(&mut d, &Input::default()) {
+                s = Sim::new(&d);
+            }
+            if i == (3.0 / STEP) as usize {
+                assert_eq!(d.links.len(), all);
+            }
+        }
+        assert!(d.links.len() < all);
     }
     #[test]
     fn cuts_share_out_the_links() {

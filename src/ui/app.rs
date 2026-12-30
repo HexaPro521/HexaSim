@@ -486,6 +486,10 @@ impl App {
             None => self.say("There is nothing to connect here. Start on a body."),
         }
     }
+    /// The force on a connection now, in newtons.
+    pub fn load(&self, id: u64) -> Option<f32> {
+        self.sim.as_ref()?.load(&self.doc, id)
+    }
     pub fn some(&self) -> bool {
         !self.chosen.is_empty() || self.link.is_some()
     }

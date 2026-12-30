@@ -216,6 +216,9 @@ pub struct Link {
     /// The points on `a` and on `b`, each as its body sees it.
     pub pa: Vec2,
     pub pb: Vec2,
+    /// It breaks when it is pulled harder than this, in newtons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaks: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -318,10 +321,14 @@ impl Document {
             _ => {}
         }
         let pb = b.and_then(|b| self.get(b)).map_or(q, |b| b.local(q));
-        let l = Link { id: self.next, kind, a, b, pa: own.local(p), pb };
+        let l = Link { id: self.next, kind, a, b, pa: own.local(p), pb, breaks: None };
         self.next += 1;
         self.links.push(l);
         Some(self.next - 1)
+    }
+    /// A load at which this connection breaks when it has to carry about three times its body.
+    pub fn some_strength(&self, l: &Link) -> f32 {
+        nice(self.get(l.a).map_or(10.0, Body::mass) * 30.0)
     }
     /// These bodies and all that hinges and welds hold on to them.
     pub fn group(&self, ids: &[u64]) -> Vec<u64> {
@@ -457,6 +464,7 @@ impl Document {
                 Kind::Laser { angle, .. } => ok(&[*angle]),
                 Kind::Pen => true,
             };
+            let numbers = numbers && l.breaks.is_none_or(|b| b.is_finite() && b > 0.0);
             if !numbers || !ids.contains(&l.a) || l.b.is_some_and(|b| b == l.a || !ids.contains(&b)) || !ok(&[l.pa.x, l.pa.y, l.pb.x, l.pb.y]) {
                 return Err(bad());
             }

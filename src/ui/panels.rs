@@ -458,6 +458,23 @@ fn link(app: &mut App, ui: &mut Ui) {
         }
         Kind::Pen => drop(ui.label(RichText::new("Draws a line in the colour of its body.").weak())),
     }
+    let single = l.kind.single();
+    if !single {
+        let some = app.link.and_then(|i| app.doc.link(i)).map_or(1.0, |l| app.doc.some_strength(l));
+        let load = app.link.and_then(|i| app.load(i));
+        let Some(l) = app.link.and_then(|i| app.doc.links.iter_mut().find(|l| l.id == i)) else { return };
+        ui.add_space(4.0);
+        let mut can = l.breaks.is_some();
+        if ui.checkbox(&mut can, "Can break").on_hover_text("When it is pulled too hard").changed() {
+            l.breaks = can.then_some(some);
+        }
+        if let Some(b) = &mut l.breaks {
+            num(ui, "Breaks at", b, " N", 0.1..=1e9);
+        }
+        if let Some(n) = load {
+            row(ui, "Load now", |ui| drop(ui.label(format!("{n:.0} N"))));
+        }
+    }
     ui.add_space(8.0);
     if ui.button("Delete").clicked() {
         app.delete();

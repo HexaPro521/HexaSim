@@ -473,7 +473,9 @@ fn link(app: &App, p: &egui::Painter, l: &Link, r: Rect, pal: hexa_ui::Palette) 
     let ends = app.doc.ends(l);
     let [a, b] = ends.map(|v| app.cam.show(v, r));
     let on = app.link == Some(l.id);
-    let c = if on { pal.accent } else { pal.text };
+    // Turns to the colour of a flame shortly before it breaks.
+    let strain = l.breaks.and_then(|b| Some(app.load(l.id)? / b)).map_or(0.0, |s| ((s - 0.3) / 0.7).clamp(0.0, 1.0));
+    let c = if on { pal.accent } else { pal.text.lerp_to_gamma(theme::FLAME[0], strain) };
     let (line, dark) = (Stroke::new(2.0, c), Stroke::new(1.5, pal.bg));
     let knob = |q: Pos2| {
         p.circle(q, 3.5, c, dark);

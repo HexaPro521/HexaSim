@@ -4,12 +4,13 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 12] = [
+pub const ALL: [(&str, fn() -> Document); 13] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
     ("Double pendulum", pendulum),
     ("Wrecking ball", wrecking),
+    ("Weak bridge", bridge),
     ("Boat and water", boat),
     ("Rocket", rocket),
     ("Marble run", marbles),
@@ -145,6 +146,33 @@ fn wrecking() -> Document {
     let b = ball(&mut d, -7.0, 7.5, 0.8, 8);
     of(&mut d, b, 1);
     d.connect(Kind::Rope { length: 0.0 }, v(-7.0, 7.5), v(-0.5, 8.0));
+    d
+}
+/// Its hinges break. Only the last weight is too much.
+fn bridge() -> Document {
+    let mut d = Document::default();
+    for x in [-5.0, 5.0] {
+        let t = rect(&mut d, x, 1.6, 2.1, 3.2, 9);
+        d.get_mut(t).unwrap().fixed = true;
+    }
+    // It hangs from the start; a straight one would be pulled apart by its own weight.
+    let at = |i: i32| v(i as f32 - 4.0, 3.1 - 0.9 * (1.0 - (i as f32 / 4.0 - 1.0).powi(2)));
+    for i in 0..8 {
+        let (a, b) = (at(i), at(i + 1));
+        let id = rect(&mut d, (a.x + b.x) / 2.0, (a.y + b.y) / 2.0, a.distance(b) + 0.1, 0.2, 0);
+        d.get_mut(id).unwrap().angle = (b - a).to_angle();
+    }
+    for i in 0..9 {
+        d.connect(HINGE, at(i), at(i));
+    }
+    for l in &mut d.links {
+        l.breaks = Some(1.6e6);
+    }
+    for (i, r) in [0.2, 0.3, 0.45, 0.6].into_iter().enumerate() {
+        // Thrown up, so that they come down one after another.
+        let b = ball(&mut d, i as f32 * 1.4 - 2.1, 4.5, r, 8);
+        of(&mut d, b, 1).vel.y = 4.0 + i as f32 * 4.5;
+    }
     d
 }
 fn boat() -> Document {

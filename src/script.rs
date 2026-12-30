@@ -91,6 +91,7 @@ pub const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("rope(x1, y1, x2, y2)", "From one place to another"),
             ("spring(x1, y1, x2, y2)", "From one place to another"),
             ("thruster(x, y, force)", "Pushes up. Change it later: t.force = 200;"),
+            ("c.breaks_at = 500;", "The connection breaks under more newtons. 0: never"),
         ],
     ),
     (
@@ -434,6 +435,24 @@ fn engine(ctx: &Shared) -> Engine {
     joint!("length", true, Kind::Rope { length } => length, Kind::Spring { length, .. } => length);
     joint!("stiffness", true, Kind::Spring { stiffness, .. } => stiffness);
 
+    let c = ctx.clone();
+    e.register_get("breaks_at", move |j: &mut Joint| -> R<Dynamic> {
+        c.borrow_mut().joint(*j)?;
+        f(c.borrow().doc.link(j.0).and_then(|l| l.breaks).unwrap_or(0.0))
+    });
+    let c = ctx.clone();
+    e.register_set("breaks_at", move |j: &mut Joint, n: Dynamic| -> R<()> {
+        let n = num(&n)?;
+        let mut c = c.borrow_mut();
+        if c.joint(*j)?.single() {
+            return no("This connection holds nothing, so it cannot break");
+        }
+        if let Some(l) = c.doc.links.iter_mut().find(|l| l.id == j.0) {
+            l.breaks = (n > 0.0).then_some(n);
+        }
+        Ok(())
+    });
+
     fn full(n: usize) -> R<()> {
         if n < 100 { Ok(()) } else { no("This was set up too often. Put it outside of loops and of on_step.") }
     }
@@ -710,6 +729,12 @@ mod tests {
         assert_eq!(out, ["3.0"]);
         assert!((d.bodies[1].spin / std::f32::consts::TAU - 2.0).abs() < 0.1, "{}", d.bodies[1].spin);
         assert!(d.links.len() == 1 && d.bodies[2].pos.y < 1.0, "{} {}", d.links.len(), d.bodies[2].pos);
+    }
+    #[test]
+    fn connections_break_in_code() {
+        let code = r#"circle(0, 5, 0.3); let r = rope(0, 5, 0, 8); r.breaks_at = 10; print(r.breaks_at); after(1, || print(exists(r)));"#;
+        let (d, out, _) = run(code, 2.0, Input::default()).unwrap();
+        assert_eq!((out, d.links.len()), (vec!["10.0".to_string(), "false".into()], 0));
     }
     #[test]
     fn mistakes_are_explained_and_cannot_hang() {
