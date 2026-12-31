@@ -101,9 +101,10 @@ pub const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("b.vx  b.vy  b.spin", "Speed, and degrees a second"),
             ("b.width  b.height  b.radius", "Size"),
             ("b.color", "\"red\", \"#ff8800\" or [255, 136, 0]"),
-            ("b.material", "\"wood\", \"steel\", \"stone\", \"rubber\", \"ice\", \"foam\" or \"super ball\""),
+            ("b.material", "\"wood\", \"steel\", \"stone\", \"rubber\", \"ice\", \"foam\", \"super ball\" or \"glass\""),
             ("b.density  b.friction  b.bounce", "Numbers of your own"),
             ("b.belt", "Its surface carries things along, in metres a second"),
+            ("b.brittle", "Shatters when a blow changes its speed by more than this; 0 is never"),
             ("b.fixed  b.solid", "true or false"),
             ("b.name  b.mass  b.is_ground", "Mass and is_ground can only be read"),
             ("b.kick(x, y)", "Adds speed at once"),
@@ -240,6 +241,7 @@ const PROPS: &[(&str, Get, Option<Set>)] = &[
     ("friction", |b| f(b.friction), Some(|b, v| num(v).map(|n| b.friction = n.clamp(0.0, 5.0)).map(|_| Then::Built))),
     ("bounce", |b| f(b.bounce), Some(|b, v| num(v).map(|n| b.bounce = n.clamp(0.0, 1.0)).map(|_| Then::Built))),
     ("belt", |b| f(b.belt), Some(|b, v| num(v).map(|n| b.belt = n.clamp(-20.0, 20.0)).map(|_| Then::Built))),
+    ("brittle", |b| f(b.brittle), Some(|b, v| num(v).map(|n| b.brittle = n.clamp(0.0, 100.0)).map(|_| Then::Built))),
     ("name", |b| Ok(b.name.clone().into()), Some(|b, v| {
         b.name = text(v).chars().take(60).collect();
         Ok(Then::Nothing)
@@ -249,7 +251,7 @@ const PROPS: &[(&str, Get, Option<Set>)] = &[
         let Some(m) = MATERIALS.iter().find(|m| m.0.to_lowercase() == t) else {
             return no(format!("There is no material \"{t}\". There are {}.", MATERIALS.map(|m| m.0.to_lowercase()).join(", ")));
         };
-        (_, b.density, b.friction, b.bounce) = *m;
+        b.made_of(m);
         Ok(Then::Built)
     })),
 ];

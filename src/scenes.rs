@@ -4,13 +4,14 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 15] = [
+pub const ALL: [(&str, fn() -> Document); 16] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
     ("Double pendulum", pendulum),
     ("Wrecking ball", wrecking),
     ("Weak bridge", bridge),
+    ("Breaking glass", glass),
     ("Boat and water", boat),
     ("Rocket", rocket),
     ("Marble run", marbles),
@@ -38,7 +39,7 @@ fn poly(d: &mut Document, o: Vec<Vec2>, color: usize) -> u64 {
 }
 fn of(d: &mut Document, id: u64, material: usize) -> &mut Body {
     let b = d.get_mut(id).unwrap();
-    (_, b.density, b.friction, b.bounce) = MATERIALS[material];
+    b.made_of(&MATERIALS[material]);
     b
 }
 const HINGE: Kind = Kind::Hinge { motor: false, speed: 1.0, torque: 0.0, runs: Runs::Always };
@@ -215,6 +216,31 @@ fn bridge() -> Document {
         let b = ball(&mut d, i as f32 * 1.4 - 2.1, 4.5, r, 8);
         of(&mut d, b, 1).vel.y = 4.0 + i as f32 * 4.5;
     }
+    d
+}
+fn glass() -> Document {
+    let mut d = Document::default();
+    // Windows in a row, for a ball that comes from the left.
+    for x in [-2.0, 0.5, 3.0] {
+        let id = rect(&mut d, x, 1.6, 0.14, 3.2, 5);
+        let b = of(&mut d, id, 7);
+        (b.light, b.fixed) = (Light::Passes, true);
+    }
+    let id = ball(&mut d, -9.0, 2.0, 0.35, 8);
+    of(&mut d, id, 1).vel = v(16.0, 3.0);
+    // Glasses on a shelf, and a weight above them.
+    for x in [6.0, 9.4] {
+        let id = rect(&mut d, x, 1.0, 0.3, 2.0, 0);
+        d.get_mut(id).unwrap().fixed = true;
+    }
+    let id = rect(&mut d, 7.7, 2.1, 4.2, 0.2, 0);
+    d.get_mut(id).unwrap().fixed = true;
+    for i in 0..4 {
+        let id = rect(&mut d, 6.5 + i as f32 * 0.8, 2.6, 0.4, 0.8, 4);
+        of(&mut d, id, 7).light = Light::Passes;
+    }
+    let id = rect(&mut d, 7.7, 11.0, 3.4, 0.5, 9);
+    of(&mut d, id, 1);
     d
 }
 fn boat() -> Document {

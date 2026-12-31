@@ -44,6 +44,9 @@ pub struct Body {
     /// How fast its surface runs around it like a conveyor belt, clockwise in metres per second.
     #[serde(skip_serializing_if = "is_zero")]
     pub belt: f32,
+    /// Shatters when a blow would change its speed by more than this, in metres per second. 0 is never.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub brittle: f32,
     pub light: Light,
     /// How scripts find it.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -66,6 +69,7 @@ impl Default for Body {
             friction: m.2,
             bounce: m.3,
             belt: 0.0,
+            brittle: 0.0,
             light: Light::Stops,
             name: String::new(),
         }
@@ -77,7 +81,7 @@ fn is_zero(v: &f32) -> bool {
 }
 
 /// Name, density, friction, bounce.
-pub const MATERIALS: [(&str, f32, f32, f32); 7] = [
+pub const MATERIALS: [(&str, f32, f32, f32); 8] = [
     ("Wood", 600.0, 0.5, 0.3),
     ("Steel", 7800.0, 0.4, 0.2),
     ("Stone", 2500.0, 0.7, 0.1),
@@ -85,7 +89,10 @@ pub const MATERIALS: [(&str, f32, f32, f32); 7] = [
     ("Ice", 920.0, 0.03, 0.1),
     ("Foam", 60.0, 0.6, 0.3),
     ("Super ball", 1100.0, 0.8, 1.0),
+    ("Glass", 2500.0, 0.4, 0.05),
 ];
+/// How easily glass shatters.
+pub const GLASS: f32 = 4.0;
 pub const COLORS: [[u8; 3]; 10] = [
     [0xE0, 0x8A, 0x4E],
     [0xE4, 0x5D, 0x5D],
@@ -100,6 +107,10 @@ pub const COLORS: [[u8; 3]; 10] = [
 ];
 
 impl Body {
+    pub fn made_of(&mut self, m: &(&str, f32, f32, f32)) {
+        (_, self.density, self.friction, self.bounce) = *m;
+        self.brittle = if m.0 == "Glass" { GLASS } else { 0.0 };
+    }
     pub fn world(&self, p: Vec2) -> Vec2 {
         self.pos + turn(p, self.angle)
     }
@@ -237,6 +248,10 @@ pub struct Drop {
 }
 pub const MAX_DROPS: usize = 3000;
 const MAX_BODIES: usize = 5000;
+/// Pieces of glass smaller than this, in square metres, do not break again.
+const SMALLEST: f32 = 0.012;
+/// With more bodies than this, nothing shatters any more.
+const MOST_PIECES: usize = 1200;
 pub const MAX_CODE: usize = 200_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -405,36 +420,94 @@ impl Document {
             let b = self.bodies[i].clone();
             let Some(parts) = geom::split(&b.outline(), b.local(p), b.local(q)) else { continue };
             n += 1;
-            let new = self.next;
-            let mid = parts.each_ref().map(|o| geom::centroid(o));
-            for l in &mut self.links {
-                if l.a == b.id {
-                    let k = geom::inside(&parts[1], l.pa) as usize;
-                    l.pa -= mid[k];
-                    l.a = [b.id, new][k];
-                }
-                if l.b == Some(b.id) {
-                    let k = geom::inside(&parts[1], l.pb) as usize;
-                    l.pb -= mid[k];
-                    l.b = Some([b.id, new][k]);
-                }
-            }
-            for (k, o) in parts.into_iter().enumerate() {
-                let arm = turn(mid[k], b.angle);
-                let part = Body {
-                    form: Form::Poly(o.iter().map(|p| *p - mid[k]).collect()),
-                    pos: b.pos + arm,
-                    vel: b.vel + arm.perp() * b.spin,
-                    ..b.clone()
-                };
-                if k == 0 {
-                    self.bodies[i] = part;
-                } else {
-                    self.add(part);
-                }
-            }
+            self.replace(i, parts.to_vec());
         }
         n
+    }
+    /// Puts pieces in the place of a body. They share its links. Returns the numbers of the pieces.
+    fn replace(&mut self, i: usize, parts: Vec<Outline>) -> Vec<u64> {
+        let b = self.bodies[i].clone();
+        let new = self.next;
+        let mid: Vec<Vec2> = parts.iter().map(|o| geom::centroid(o)).collect();
+        let ids: Vec<u64> = (0..parts.len()).map(|k| if k == 0 { b.id } else { new + k as u64 - 1 }).collect();
+        // The piece that a point is in, or else the nearest one.
+        let of = |p: Vec2| parts.iter().position(|o| geom::inside(o, p)).unwrap_or_else(|| (0..parts.len()).min_by(|a, b| mid[*a].distance(p).total_cmp(&mid[*b].distance(p))).unwrap());
+        for l in &mut self.links {
+            if l.a == b.id {
+                let k = of(l.pa);
+                l.pa -= mid[k];
+                l.a = ids[k];
+            }
+            if l.b == Some(b.id) {
+                let k = of(l.pb);
+                l.pb -= mid[k];
+                l.b = Some(ids[k]);
+            }
+        }
+        for (k, o) in parts.iter().enumerate() {
+            let arm = turn(mid[k], b.angle);
+            let part = Body {
+                form: Form::Poly(o.iter().map(|p| *p - mid[k]).collect()),
+                pos: b.pos + arm,
+                vel: b.vel + arm.perp() * b.spin,
+                ..b.clone()
+            };
+            if k == 0 {
+                self.bodies[i] = part;
+            } else {
+                let id = self.add(part);
+                debug_assert_eq!(id, ids[k]);
+            }
+        }
+        ids
+    }
+    /// Breaks a body into pieces around the point where it was hit. Returns them.
+    pub fn shatter(&mut self, id: u64, at: Vec2) -> Vec<u64> {
+        let Some(i) = self.bodies.iter().position(|b| b.id == id) else { return vec![] };
+        let b = &self.bodies[i];
+        let mut parts = vec![b.outline()];
+        let all = geom::area(&parts[0]);
+        let hit = b.local(at);
+        // By chance, but the same every time.
+        let mut seed = id.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((at.x.to_bits() as u64) << 32 | at.y.to_bits() as u64) | 1;
+        let mut chance = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let (half, size) = (b.half(), b.half().length());
+        let turned = chance();
+        for k in 0..9 {
+            // Cracks run through the point, a little inside, and others cross them anywhere.
+            let through = k < 4;
+            let angle = if through { (k as f32 + turned + chance() * 0.6) / 4.0 * TAU / 2.0 } else { chance() * TAU };
+            let along = Vec2::from_angle(angle);
+            let from = if through { hit * 0.75 + along.perp() * (chance() - 0.5) * 0.08 * size } else { Vec2::new(chance() * 1.7 - 0.85, chance() * 1.7 - 0.85) * half };
+            parts = parts.into_iter().flat_map(|o| {
+                if geom::area(&o) < (all / 40.0).max(SMALLEST) {
+                    return vec![o];
+                }
+                match geom::split(&o, from - along * size * 4.0, from + along * size * 4.0) {
+                    Some(two) if two.iter().all(|t| geom::area(t) > SMALLEST / 4.0) => two.to_vec(),
+                    _ => vec![o],
+                }
+            }).collect();
+        }
+        if parts.len() < 2 || self.bodies.len() + parts.len() > MOST_PIECES {
+            return vec![];
+        }
+        let ids = self.replace(i, parts);
+        for b in self.bodies.iter_mut().filter(|b| ids.contains(&b.id)) {
+            b.fixed = false;
+            // Small pieces are harder to break, and the smallest stay whole.
+            b.brittle = if geom::area(&b.outline()) < SMALLEST * 3.0 { 0.0 } else { b.brittle * 1.4 };
+            // A little room between them, so that they do not push each other away.
+            if let Form::Poly(o) = &mut b.form {
+                o.iter_mut().for_each(|p| *p *= 0.985);
+            }
+        }
+        ids
     }
     pub fn splash(&mut self, p: Vec2) -> bool {
         let free = self.water.len() < MAX_DROPS

@@ -291,7 +291,7 @@ fn look(ui: &mut Ui, all: &mut [&mut Body]) {
         let c = egui::ComboBox::from_id_salt("material").selected_text(now).width(ui.available_width()).show_ui(ui, |ui| {
             for m in &MATERIALS {
                 if ui.selectable_label(is(all[0], m), m.0).clicked() {
-                    all.iter_mut().for_each(|b| (b.density, b.friction, b.bounce) = (m.1, m.2, m.3));
+                    all.iter_mut().for_each(|b| b.made_of(m));
                 }
             }
         });
@@ -355,6 +355,7 @@ fn bodies(app: &mut App, ui: &mut Ui) {
     each(ui, &mut all, "Bounce", "", 0.0..=1.0, |b| &mut b.bounce);
     each(ui, &mut all, "Belt", " m/s", -20.0..=20.0, |b| &mut b.belt);
     if !ground {
+        each(ui, &mut all, "Shatters at", " m/s", 0.0..=100.0, |b| &mut b.brittle);
         let mass: f32 = all.iter().map(|b| b.mass()).sum();
         row(ui, "Mass", |ui| drop(ui.label(format!("{} kg", short(mass)))));
     }

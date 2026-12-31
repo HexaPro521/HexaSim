@@ -409,3 +409,14 @@ fn a_full_pool_is_fast_enough() {
     }
     println!("{} drops: {:.2} ms a step", d.water.len(), t.elapsed().as_secs_f64() * 1000.0 / 120.0);
 }
+
+#[test]
+fn glass_breaks_and_comes_back() {
+    let mut h = start();
+    scene(&mut h, "Breaking glass");
+    let whole = app(&mut h).doc.bodies.len();
+    shot(&mut h, "glass_before");
+    play(&mut h, 0.75);
+    shot(&mut h, "glass_windows");
+    assert!(app(&mut h).doc.bodies.len() > whole + 20);
+}

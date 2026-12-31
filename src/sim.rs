@@ -221,7 +221,7 @@ impl Sim {
     }
 
     /// Goes on by one step. The document must be the one it was made from. Returns false if something
-    /// has left the world or a connection broke, and a new `Sim` is needed.
+    /// has left the world, or a connection or a body broke, and a new `Sim` is needed.
     pub fn step(&mut self, d: &mut Document, input: &Input) -> bool {
         if self.world.gravity != d.gravity {
             self.world.gravity = d.gravity;
@@ -273,6 +273,8 @@ impl Sim {
                 r.set_linvel(v, true);
             }
         }
+        // What the pointer does to the speed is not a blow.
+        let mut held = None;
         let index = |id: u64| d.bodies.iter().position(|b| b.id == id);
         for l in &d.links {
             if let Kind::Thruster { force, angle, runs } = &l.kind
@@ -294,6 +296,7 @@ impl Sim {
             let mass = b.mass();
             let pull = ((to - at) * 120.0 - b.velocity_at_point(at) * 14.0).clamp_length_max(600.0) * mass;
             b.add_force_at_point(pull, at, true);
+            held = Some((i, pull / mass * STEP));
             let spin = b.angvel();
             b.set_angvel(spin * 0.98, true);
         }
@@ -315,6 +318,7 @@ impl Sim {
         }
         let broken: Vec<u64> = self.loads.iter().filter_map(|l| d.links.get(l.0).filter(|k| k.breaks.is_some_and(|b| l.2 > b))).map(|k| k.id).collect();
 
+        let blows = self.blows(d, held);
         let mut whole = broken.is_empty();
         d.links.retain(|l| !broken.contains(&l.id));
         for (b, h) in d.bodies.iter_mut().zip(&self.bodies) {
@@ -329,6 +333,23 @@ impl Sim {
             (w.p, w.v) = (r.translation(), r.linvel());
             whole &= near(w.p);
         }
+        for (id, at, by) in blows {
+            let Some(old) = d.get(id).map(|b| b.vel) else { continue };
+            let pieces = d.shatter(id, at);
+            if pieces.is_empty() {
+                continue;
+            }
+            whole = false;
+            // What broke it flies on, only slower, and takes the pieces along a little.
+            let through = by.filter(|(i, _)| *i < d.bodies.len()).map(|(i, v)| {
+                d.bodies[i].vel = v * 0.85;
+                v * 0.25
+            });
+            for b in d.bodies.iter_mut().filter(|b| pieces.contains(&b.id)) {
+                let away = (b.pos - at).normalize_or_zero();
+                b.vel = b.vel - old * 0.2 + through.unwrap_or(Vec2::ZERO) + away * 0.6;
+            }
+        }
         if !whole {
             let gone: Vec<u64> = d.bodies.iter().filter(|b| !near(b.pos)).map(|b| b.id).collect();
             if !gone.is_empty() {
@@ -337,6 +358,39 @@ impl Sim {
             d.water.retain(|w| near(w.p));
         }
         whole
+    }
+}
+impl Sim {
+    /// Brittle bodies that were hit too hard in this step: which, where, and what flew into it, with its place
+    /// in the list and its speed before. The document still has the speeds before the step.
+    fn blows(&self, d: &Document, held: Option<(usize, Vec2)>) -> Vec<(u64, Vec2, Option<(usize, Vec2)>)> {
+        if d.bodies.iter().all(|b| b.brittle == 0.0) {
+            return vec![];
+        }
+        let changed = |i: usize| {
+            let r = &self.world.bodies[self.bodies[i]];
+            if !r.is_dynamic() {
+                return None;
+            }
+            let given = held.filter(|h| h.0 == i).map_or(Vec2::ZERO, |h| h.1);
+            Some((r.linvel() - d.bodies[i].vel - d.gravity * STEP - given).length())
+        };
+        let mut out: Vec<(u64, Vec2, Option<(usize, Vec2)>)> = vec![];
+        for p in self.world.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()) {
+            let of = |c| self.world.colliders.get(c).map(|c| ((c.user_data as usize).wrapping_sub(1), c));
+            let (Some((a, ca)), Some((b, _))) = (of(p.collider1), of(p.collider2)) else { continue };
+            for (me, other) in [(a, b), (b, a)] {
+                let Some(m) = d.bodies.get(me).filter(|m| m.brittle > 0.0 && !out.iter().any(|o| o.0 == m.id)) else { continue };
+                // A fixed body feels what the other one loses.
+                let blow = changed(me).or_else(|| Some(changed(other)? * d.bodies.get(other)?.mass() / m.mass().max(1e-6))).unwrap_or(0.0);
+                if blow > m.brittle && let Some((_, c)) = p.find_deepest_contact() {
+                    let at = ca.position() * c.local_p1;
+                    let mover = d.bodies.get(other).filter(|o| !o.fixed && !o.ground() && o.vel.length() > m.vel.length()).map(|o| (other, o.vel));
+                    out.push((m.id, at, mover));
+                }
+            }
+        }
+        out
     }
 }
 /// Also false for a place that is not a number.
@@ -534,6 +588,59 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn glass_shatters_and_wood_does_not() {
+        let fall = |h: f32, m: usize| {
+            let mut d = Document { air: 0.0, ..Default::default() };
+            let mut b = body(Form::Box { w: 1.0, h: 1.0 }, 0.0, 0.5 + h);
+            b.made_of(&MATERIALS[m]);
+            d.add(b);
+            run(&mut d, 3.0, Input::default());
+            let mass: f32 = d.bodies.iter().map(Body::mass).sum();
+            (d.bodies.len() - 1, mass / MATERIALS[m].1)
+        };
+        // From 0.3 m it is 2.4 m/s fast, from 3 m 7.7 m/s.
+        assert_eq!((fall(0.3, 7).0, fall(3.0, 0).0), (1, 1));
+        let (n, left) = fall(3.0, 7);
+        assert!(n > 5 && (0.95..1.0).contains(&left), "{n} {left}");
+        // A heavy load that only lies there breaks nothing.
+        let mut d = Document::default();
+        let mut b = body(Form::Box { w: 2.0, h: 0.5 }, 0.0, 0.25);
+        b.made_of(&MATERIALS[7]);
+        d.add(b);
+        d.add(Body { density: 20000.0, ..body(Form::Box { w: 2.0, h: 2.0 }, 0.0, 1.51) });
+        run(&mut d, 3.0, Input::default());
+        assert_eq!(d.bodies.len(), 3);
+        // And the same scene ends the same every time.
+        assert_eq!(fall(3.0, 7), (n, left));
+    }
+    #[test]
+    fn a_ball_flies_through_a_window() {
+        for (speed, through) in [(12.0, true), (1.0, false)] {
+            let mut d = Document { gravity: Vec2::ZERO, air: 0.0, ..Default::default() };
+            let mut pane = Body { fixed: true, ..body(Form::Box { w: 0.1, h: 3.0 }, 0.0, 5.0) };
+            pane.made_of(&MATERIALS[7]);
+            let id = d.add(pane);
+            d.connect(Kind::Pen, Vec2::new(0.0, 6.0), Vec2::ZERO).unwrap();
+            let ball = d.add(Body { density: 7800.0, vel: Vec2::new(speed, 0.0), ..body(Form::Circle { r: 0.3 }, -3.0, 5.0) });
+            run(&mut d, if through { 1.0 } else { 4.0 }, Input::default());
+            let b = d.get(ball).unwrap();
+            assert_eq!((b.vel.x > speed * 0.5, d.bodies.len() > 6), (through, through), "{b:?} {}", d.bodies.len());
+            // What hung on the pane hangs on a piece of it.
+            assert!(d.get(d.links[0].a).is_some() && (d.links[0].a != id || !through || d.get(id).is_some()));
+            assert!(d.bodies.iter().all(|b| b.pos.is_finite() && b.vel.length() < speed * 2.0));
+        }
+    }
+    #[test]
+    fn a_scene_full_of_glass_stays_quick() {
+        let mut d = crate::scenes::ALL.iter().find(|s| s.0 == "Breaking glass").unwrap().1();
+        let first = d.bodies.len();
+        let t = std::time::Instant::now();
+        run(&mut d, 6.0, Input::default());
+        println!("{} of {first} bodies, {:?} for 6 s", d.bodies.len(), t.elapsed());
+        assert!(d.bodies.len() > first + 20 && d.bodies.len() < 1200);
+        assert!(t.elapsed().as_secs_f32() < 6.0);
     }
     #[test]
     fn the_bridge_holds_the_first_and_not_the_last() {
