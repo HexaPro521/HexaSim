@@ -4,7 +4,7 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 13] = [
+pub const ALL: [(&str, fn() -> Document); 15] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
@@ -15,10 +15,12 @@ pub const ALL: [(&str, fn() -> Document); 13] = [
     ("Rocket", rocket),
     ("Marble run", marbles),
     ("Light and glass", light),
+    ("Planets", planets),
     // These run code.
     ("Catch the balls", catch),
     ("Knock it down", knock),
     ("Fireworks", fireworks),
+    ("Conveyor belts", factory),
 ];
 
 fn v(x: f32, y: f32) -> Vec2 {
@@ -41,6 +43,41 @@ fn of(d: &mut Document, id: u64, material: usize) -> &mut Body {
 }
 const HINGE: Kind = Kind::Hinge { motor: false, speed: 1.0, torque: 0.0, runs: Runs::Always };
 
+fn planets() -> Document {
+    let mut d = Document { gravity: Vec2::ZERO, air: 0.0, attract: 10.0, ..Default::default() };
+    d.bodies.clear();
+    let sun = ball(&mut d, 0.0, 0.0, 1.4, 2);
+    let sun = of(&mut d, sun, 1);
+    sun.fixed = true;
+    let pull = sun.mass() * d.attract / 1000.0;
+    for (far, r, color, start) in [(3.2, 0.16, 8, 0.4), (4.8, 0.26, 0, 2.5), (6.6, 0.3, 5, 4.2), (9.2, 0.24, 1, 5.6)] {
+        let at = Vec2::from_angle(start) * far;
+        let id = ball(&mut d, at.x, at.y, r, color);
+        of(&mut d, id, 2).vel = Vec2::from_angle(start + FRAC_PI_2) * (pull / far).sqrt();
+        d.connect(Kind::Pen, at, Vec2::ZERO);
+    }
+    // A comet comes close and flies far out again.
+    let id = ball(&mut d, -13.0, 0.0, 0.14, 4);
+    of(&mut d, id, 4).vel = v(0.0, (pull / 13.0).sqrt() * 0.62);
+    d.connect(Kind::Pen, v(-13.0, 0.0), Vec2::ZERO);
+    d
+}
+fn factory() -> Document {
+    let mut d = Document::default();
+    for (x, y, w, speed) in [(-3.0, 8.0, 9.0, 2.0), (2.6, 5.8, 9.0, -2.5), (-2.6, 3.4, 8.0, 3.0)] {
+        let b = rect(&mut d, x, y, w, 0.5, 9);
+        let b = d.get_mut(b).unwrap();
+        (b.fixed, b.friction, b.bounce, b.belt) = (true, 1.0, 0.0, speed);
+    }
+    // Boards that keep the boxes from falling past the belts, and a container.
+    for (x, y, w, h) in [(-7.8, 9.0, 0.2, 2.4), (7.4, 7.0, 0.2, 3.0), (-6.9, 4.8, 0.2, 2.6), (3.0, 1.0, 0.2, 2.0), (8.0, 1.8, 0.2, 3.6)] {
+        let b = rect(&mut d, x, y, w, h, 8);
+        let b = d.get_mut(b).unwrap();
+        (b.fixed, b.friction) = (true, 0.1);
+    }
+    d.code = include_str!("scenes/factory.rhai").replace('\r', "");
+    d
+}
 fn catch() -> Document {
     let mut d = Document::default();
     let o = vec![v(-1.2, 1.2), v(-1.0, 0.1), v(1.0, 0.1), v(1.2, 1.2), v(1.0, 1.2), v(0.85, 0.3), v(-0.85, 0.3), v(-1.0, 1.2)];

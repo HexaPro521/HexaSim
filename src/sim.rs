@@ -7,6 +7,8 @@ use rapier2d::prelude::*;
 
 /// Seconds in one step.
 pub const STEP: f32 = 1.0 / 120.0;
+/// Only this many of the heaviest bodies attract others.
+const PULLERS: usize = 200;
 /// What moves farther away than this is gone.
 const EDGE: f32 = 3000.0;
 
@@ -120,6 +122,33 @@ fn drop_body(d: &Drop, air: f32) -> (RigidBodyBuilder, ColliderBuilder) {
     )
 }
 
+/// Lets the surface of bodies run like a conveyor belt.
+struct Belts(Vec<f32>);
+impl PhysicsHooks for Belts {
+    fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
+        let speed = |h| c.colliders.get(h).and_then(|c| self.0.get((c.user_data as usize).wrapping_sub(1))).copied().unwrap_or(0.0);
+        // Clockwise around both, so they add up where they touch.
+        let v = speed(c.collider1) + speed(c.collider2);
+        if let Some(m) = c.rigid_mut().filter(|_| v != 0.0) {
+            // The normal points away from the first one.
+            let along = Vec2::new(m.normal.y, -m.normal.x) * v;
+            m.solver_contacts.iter_mut().for_each(|k| k.tangent_velocity = along);
+        }
+    }
+}
+
+/// The pull of the heaviest bodies on a place, as acceleration.
+fn pull(from: &[(Vec2, f32, f32)], k: f32, p: Vec2) -> Vec2 {
+    from.iter()
+        .map(|(at, mass, r)| {
+            let d = *at - p;
+            // Inside a body its pull gets weaker.
+            let l = d.length().max(*r);
+            d * (k * mass / (l * l * l).max(1e-6))
+        })
+        .sum()
+}
+
 impl Sim {
     pub fn new(d: &Document) -> Sim {
         let mut world = PhysicsWorld::new();
@@ -141,6 +170,7 @@ impl Sim {
                         _ => (GHOSTS, GROUND),
                     };
                     let c = ColliderBuilder::new(s).density(b.density).friction(b.friction).restitution(b.bounce).restitution_combine_rule(CoefficientCombineRule::Max).user_data(i as u128 + 1);
+                    let c = if b.belt != 0.0 { c.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS) } else { c };
                     world.insert_collider(c.collision_groups(InteractionGroups::new(own, with, InteractionTestMode::And)), Some(h));
                 }
                 h
@@ -204,6 +234,13 @@ impl Sim {
             let (b, c) = drop_body(w, d.air);
             self.drops.push(self.world.insert(b, c).0);
         }
+        let mut from: Vec<(Vec2, f32, f32)> = vec![];
+        if d.attract != 0.0 {
+            from = d.bodies.iter().filter(|b| !b.ground()).map(|b| (b.pos, b.mass(), b.half().min_element())).collect();
+            from.sort_by(|a, b| b.1.total_cmp(&a.1));
+            from.truncate(PULLERS);
+            d.water.iter_mut().for_each(|w| w.v += pull(&from, d.attract / 1000.0, w.p) * STEP);
+        }
         if !d.water.is_empty() {
             flow(&mut d.water);
             for (w, h) in d.water.iter().zip(&self.drops) {
@@ -226,6 +263,14 @@ impl Sim {
             if b.is_dynamic() && b.user_force() != Vector::ZERO {
                 b.reset_forces(false);
                 b.reset_torques(false);
+            }
+        }
+        if !from.is_empty() {
+            for (b, h) in d.bodies.iter().zip(&self.bodies).filter(|(b, _)| !b.fixed && !b.ground()) {
+                let r = &mut self.world.bodies[*h];
+                // All at once and not as a force in parts, which would let orbits grow.
+                let v = r.linvel() + pull(&from, d.attract / 1000.0, b.pos) * STEP;
+                r.set_linvel(v, true);
             }
         }
         let index = |id: u64| d.bodies.iter().position(|b| b.id == id);
@@ -252,7 +297,11 @@ impl Sim {
             let spin = b.angvel();
             b.set_angvel(spin * 0.98, true);
         }
-        self.world.step();
+        if d.bodies.iter().any(|b| b.belt != 0.0) {
+            self.world.step_with_events(&Belts(d.bodies.iter().map(|b| b.belt).collect()), &());
+        } else {
+            self.world.step();
+        }
 
         // The impulses are those of one of the parts that a step is made of.
         let parts = self.world.integration_parameters.num_solver_iterations as f32;
@@ -359,6 +408,38 @@ mod tests {
             let spin = d.get(id).unwrap().spin / std::f32::consts::TAU;
             assert!((spin - if runs == Runs::Keys { 2.0 } else { -2.0 }).abs() < 0.1, "{runs:?} {spin}");
         }
+    }
+    #[test]
+    fn belts_carry_things_along() {
+        for (speed, turned) in [(2.0, 0.0), (-1.0, 0.0), (2.0, std::f32::consts::PI)] {
+            let mut d = Document::default();
+            // Upside down it carries just the same: clockwise is clockwise.
+            d.add(Body { belt: speed, fixed: true, friction: 1.0, angle: turned, ..body(Form::Box { w: 60.0, h: 0.4 }, 0.0, 2.0) });
+            let id = d.add(body(Form::Box { w: 0.6, h: 0.6 }, 0.0, 2.6));
+            run(&mut d, 4.0, Input::default());
+            let b = d.get(id).unwrap();
+            assert!((b.vel.x - speed).abs() < 0.05 && b.vel.y.abs() < 0.05 && b.pos.x * speed > 2.0, "{speed} {turned} {b:?}");
+        }
+        // Also when the thing is older than the belt.
+        let mut d = Document::default();
+        let id = d.add(body(Form::Box { w: 0.6, h: 0.6 }, 0.0, 2.6));
+        d.add(Body { belt: 2.0, fixed: true, friction: 1.0, ..body(Form::Box { w: 60.0, h: 0.4 }, 0.0, 2.0) });
+        run(&mut d, 4.0, Input::default());
+        assert!((d.get(id).unwrap().vel.x - 2.0).abs() < 0.05);
+    }
+    #[test]
+    fn a_planet_comes_back_around() {
+        let mut d = Document { air: 0.0, attract: 10.0, gravity: Vec2::ZERO, ..Default::default() };
+        d.bodies.clear();
+        let sun = Body { density: 5000.0, fixed: true, ..body(Form::Circle { r: 1.5 }, 0.0, 0.0) };
+        let (g, r) = (0.01 * sun.mass(), 8.0f32);
+        d.add(sun);
+        let id = d.add(Body { vel: Vec2::new(0.0, (g / r).sqrt()), ..body(Form::Circle { r: 0.2 }, r, 0.0) });
+        let year = std::f32::consts::TAU * (r * r * r / g).sqrt();
+        run(&mut d, year / 2.0, Input::default());
+        assert!(d.get(id).unwrap().pos.distance(Vec2::new(-r, 0.0)) < 0.3, "{:?}", d.get(id));
+        run(&mut d, year / 2.0, Input::default());
+        assert!(d.get(id).unwrap().pos.distance(Vec2::new(r, 0.0)) < 0.5, "{:?}", d.get(id));
     }
     #[test]
     fn welds_hold_turned_bodies() {

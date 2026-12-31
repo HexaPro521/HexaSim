@@ -257,6 +257,7 @@ fn world(app: &mut App, ui: &mut Ui) {
     });
     num(ui, "Sideways pull", &mut app.doc.gravity.x, " m/s²", -100.0..=100.0);
     num(ui, "Air drag", &mut app.doc.air, "", 0.0..=20.0);
+    ui.scope(|ui| num(ui, "Attraction", &mut app.doc.attract, "", -100.0..=100.0)).response.on_hover_text("Bodies pull each other like planets. Heavy ones pull more. Below zero they push each other away.");
     head(ui, "Contents");
     let n = app.doc.bodies.iter().filter(|b| !b.ground()).count();
     ui.label(RichText::new(format!("{n} bodies, {} connections, {} drops of water", app.doc.links.len(), app.doc.water.len())).weak());
@@ -352,6 +353,7 @@ fn bodies(app: &mut App, ui: &mut Ui) {
     }
     each(ui, &mut all, "Friction", "", 0.0..=5.0, |b| &mut b.friction);
     each(ui, &mut all, "Bounce", "", 0.0..=1.0, |b| &mut b.bounce);
+    each(ui, &mut all, "Belt", " m/s", -20.0..=20.0, |b| &mut b.belt);
     if !ground {
         let mass: f32 = all.iter().map(|b| b.mass()).sum();
         row(ui, "Mass", |ui| drop(ui.label(format!("{} kg", short(mass)))));

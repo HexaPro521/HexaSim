@@ -12,13 +12,15 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
 - **Connections**: hinges, motors, welds, springs, ropes, thrusters. They can break when the load gets too high. Motors and thrusters can obey the arrow keys.
 - **Light**: lasers in white or one colour. Any body can stop light, mirror it, or bend it like glass; a prism splits
   white light into its colours.
+- **Conveyor belts**: the surface of any body can carry things along.
+- **Planets**: bodies can attract each other, so that planets circle a sun.
 - **Water**: up to 3000 drops with real pressure. Wood floats, steel sinks.
 - **Time**: play, pause, single steps, from a tenth to three times the speed, and back to the start with one key.
   While it runs, things can be pulled with the mouse and everything can be changed.
 - **To learn from**: pens that draw paths, arrows for speed, graphs of speed and height, gravity of other planets.
 - **Code**: a small language makes things, moves them and reacts to clicks, keys, time and crashes. The editor colours it,
   marks the line with a mistake and lists all commands. Code can only touch its own scene, and is stopped if it never ends.
-- **Thirteen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Three show what code can do: two games and fireworks.
+- **Fifteen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Four show what code can do: two games, fireworks and a factory.
 - **Files**: its own `.hexasim`. Undo for 200 steps; unsaved work is stored every 30 seconds and offered after a crash.
 
 Press F1 for the mouse and keys.

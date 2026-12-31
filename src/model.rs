@@ -41,6 +41,9 @@ pub struct Body {
     pub density: f32,
     pub friction: f32,
     pub bounce: f32,
+    /// How fast its surface runs around it like a conveyor belt, clockwise in metres per second.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub belt: f32,
     pub light: Light,
     /// How scripts find it.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -62,10 +65,15 @@ impl Default for Body {
             density: m.1,
             friction: m.2,
             bounce: m.3,
+            belt: 0.0,
             light: Light::Stops,
             name: String::new(),
         }
     }
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// Name, density, friction, bounce.
@@ -240,6 +248,9 @@ pub struct Document {
     pub gravity: Vec2,
     /// How much the air slows things down.
     pub air: f32,
+    /// How strongly bodies attract each other, in thousandths of N·m²/kg². In nature it is far too little to see.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub attract: f32,
     pub next: u64,
     /// Runs with Play: see `script.rs`.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -248,7 +259,7 @@ pub struct Document {
 impl Default for Document {
     /// Flat ground to build on.
     fn default() -> Self {
-        let mut d = Document { bodies: vec![], links: vec![], water: vec![], gravity: Vec2::new(0.0, -9.81), air: 0.02, next: 1, code: String::new() };
+        let mut d = Document { bodies: vec![], links: vec![], water: vec![], gravity: Vec2::new(0.0, -9.81), air: 0.02, attract: 0.0, next: 1, code: String::new() };
         d.add(Body { form: Form::Ground, fixed: true, color: COLORS[9], friction: 0.7, bounce: 0.2, ..Default::default() });
         d
     }

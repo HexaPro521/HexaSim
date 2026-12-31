@@ -103,6 +103,7 @@ pub const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("b.color", "\"red\", \"#ff8800\" or [255, 136, 0]"),
             ("b.material", "\"wood\", \"steel\", \"stone\", \"rubber\", \"ice\", \"foam\" or \"super ball\""),
             ("b.density  b.friction  b.bounce", "Numbers of your own"),
+            ("b.belt", "Its surface carries things along, in metres a second"),
             ("b.fixed  b.solid", "true or false"),
             ("b.name  b.mass  b.is_ground", "Mass and is_ground can only be read"),
             ("b.kick(x, y)", "Adds speed at once"),
@@ -238,6 +239,7 @@ const PROPS: &[(&str, Get, Option<Set>)] = &[
     ("density", |b| f(b.density), Some(|b, v| num(v).map(|n| b.density = n.clamp(1.0, 1e5)).map(|_| Then::Built))),
     ("friction", |b| f(b.friction), Some(|b, v| num(v).map(|n| b.friction = n.clamp(0.0, 5.0)).map(|_| Then::Built))),
     ("bounce", |b| f(b.bounce), Some(|b, v| num(v).map(|n| b.bounce = n.clamp(0.0, 1.0)).map(|_| Then::Built))),
+    ("belt", |b| f(b.belt), Some(|b, v| num(v).map(|n| b.belt = n.clamp(-20.0, 20.0)).map(|_| Then::Built))),
     ("name", |b| Ok(b.name.clone().into()), Some(|b, v| {
         b.name = text(v).chars().take(60).collect();
         Ok(Then::Nothing)

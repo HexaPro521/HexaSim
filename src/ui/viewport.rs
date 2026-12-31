@@ -431,6 +431,9 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
         if b.light == Light::Mirrors && !on {
             p.add(Shape::closed_line(pts.clone(), Stroke::new(3.0, theme::MIRROR)));
         }
+        if b.belt != 0.0 {
+            belt(&p, &pts, b.belt, app.time, app.cam.scale, line.color);
+        }
         p.add(Shape::closed_line(pts, line));
         if b.fixed {
             p.circle_filled(to(b.pos), 2.5, pal.bg.gamma_multiply(0.7));
@@ -466,6 +469,30 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
         job.halign = egui::Align::Center;
         let g = p.layout_job(job);
         p.galley(r.center() - vec2(0.0, 40.0 + g.size().y / 2.0), g, pal.dim);
+    }
+}
+
+/// Marks that run around a body as fast as its belt.
+fn belt(p: &egui::Painter, pts: &[Pos2], speed: f32, time: f32, scale: f32, c: Color32) {
+    let around: f32 = (0..pts.len()).map(|i| pts[i].distance(pts[(i + 1) % pts.len()])).sum();
+    if around < 40.0 || !around.is_finite() {
+        return;
+    }
+    let n = (around / 26.0).round().clamp(2.0, 400.0);
+    let gap = around / n;
+    let mut next = (-speed * time * scale).rem_euclid(gap);
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        let l = a.distance(b);
+        let d = (b - a) / l.max(1e-3);
+        // The outline runs against the clock, and so do these when the belt is negative.
+        let (on, side) = (d * -speed.signum() * 5.0, d.rot90());
+        while next < l {
+            let at = a + d * next - side * 5.0;
+            p.line(vec![at - on * 0.5 - side * 3.0, at + on * 0.5, at - on * 0.5 + side * 3.0], Stroke::new(1.6, c));
+            next += gap;
+        }
+        next -= l;
     }
 }
 
