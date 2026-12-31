@@ -226,7 +226,17 @@ fn runs(ui: &mut Ui, v: &mut Runs, key: &str) {
     row(ui, "Works", |ui| {
         ui.selectable_value(v, Runs::Always, "Always");
         ui.selectable_value(v, Runs::Keys, key);
+        let on = matches!(v, Runs::Button(_));
+        if ui.selectable_label(on, "Button").on_hover_text("While something touches a body that is a button").clicked() && !on {
+            *v = Runs::Button(1);
+        }
     });
+    if let Runs::Button(n) = v {
+        let mut k = *n as f32;
+        if num(ui, "Number", &mut k, "", 1.0..=9.0) {
+            *n = k.round() as u8;
+        }
+    }
 }
 
 pub fn properties(app: &mut App, ui: &mut Ui) {
@@ -356,6 +366,13 @@ fn bodies(app: &mut App, ui: &mut Ui) {
     each(ui, &mut all, "Belt", " m/s", -20.0..=20.0, |b| &mut b.belt);
     if !ground {
         each(ui, &mut all, "Shatters at", " m/s", 0.0..=100.0, |b| &mut b.brittle);
+        let mut k = all[0].button as f32;
+        if num(ui, "Button", &mut k, "", 0.0..=9.0) {
+            all.iter_mut().for_each(|b| b.button = k.round() as u8);
+        }
+        if all[0].button > 0 {
+            ui.label(RichText::new("Motors and thrusters that listen to this number work while something touches it. Fixed and without touching other things, it lets them through.").small().weak());
+        }
         let mass: f32 = all.iter().map(|b| b.mass()).sum();
         row(ui, "Mass", |ui| drop(ui.label(format!("{} kg", short(mass)))));
     }

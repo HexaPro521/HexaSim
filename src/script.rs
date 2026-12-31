@@ -105,6 +105,7 @@ pub const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("b.density  b.friction  b.bounce", "Numbers of your own"),
             ("b.belt", "Its surface carries things along, in metres a second"),
             ("b.brittle", "Shatters when a blow changes its speed by more than this; 0 is never"),
+            ("b.button", "1 to 9: motors that listen to this number work while it is touched; 0 is none"),
             ("b.fixed  b.solid", "true or false"),
             ("b.name  b.mass  b.is_ground", "Mass and is_ground can only be read"),
             ("b.kick(x, y)", "Adds speed at once"),
@@ -242,6 +243,7 @@ const PROPS: &[(&str, Get, Option<Set>)] = &[
     ("bounce", |b| f(b.bounce), Some(|b, v| num(v).map(|n| b.bounce = n.clamp(0.0, 1.0)).map(|_| Then::Built))),
     ("belt", |b| f(b.belt), Some(|b, v| num(v).map(|n| b.belt = n.clamp(-20.0, 20.0)).map(|_| Then::Built))),
     ("brittle", |b| f(b.brittle), Some(|b, v| num(v).map(|n| b.brittle = n.clamp(0.0, 100.0)).map(|_| Then::Built))),
+    ("button", |b| Ok((b.button as i64).into()), Some(|b, v| num(v).map(|n| b.button = n.clamp(0.0, 9.0) as u8).map(|_| Then::Built))),
     ("name", |b| Ok(b.name.clone().into()), Some(|b, v| {
         b.name = text(v).chars().take(60).collect();
         Ok(Then::Nothing)

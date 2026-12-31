@@ -420,3 +420,31 @@ fn glass_breaks_and_comes_back() {
     shot(&mut h, "glass_windows");
     assert!(app(&mut h).doc.bodies.len() > whole + 20);
 }
+
+#[test]
+fn a_button_starts_the_catapult() {
+    let mut h = start();
+    scene(&mut h, "Button and catapult");
+    let tower: Vec<f32> = app(&mut h).doc.bodies.iter().rev().take(18).map(|b| b.pos.x).collect();
+    shot(&mut h, "catapult_0");
+    // Nothing moves the arm before the ball is there.
+    play(&mut h, 0.6);
+    assert_eq!(app(&mut h).sim.as_ref().unwrap().pressed, 0);
+    for i in 1..=8 {
+        h.run_steps(40);
+        shot(&mut h, &format!("catapult_{i}"));
+    }
+    assert_eq!(app(&mut h).sim.as_ref().unwrap().pressed, 2);
+    let gone = app(&mut h).doc.bodies.iter().rev().take(18).zip(&tower).filter(|(b, x)| (b.pos.x - **x).abs() > 0.4).count();
+    assert!(gone >= 5, "{gone}");
+    // A finger presses it too.
+    scene(&mut h, "Button and catapult");
+    play(&mut h, 0.1);
+    let p = at(&mut h, -5.6, 0.2);
+    button(&mut h, p, true, Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).sim.as_ref().unwrap().pressed, 2);
+    button(&mut h, p, false, Modifiers::NONE);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).sim.as_ref().unwrap().pressed, 0);
+}

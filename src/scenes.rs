@@ -4,7 +4,7 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 16] = [
+pub const ALL: [(&str, fn() -> Document); 17] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
@@ -15,6 +15,7 @@ pub const ALL: [(&str, fn() -> Document); 16] = [
     ("Boat and water", boat),
     ("Rocket", rocket),
     ("Marble run", marbles),
+    ("Button and catapult", catapult),
     ("Light and glass", light),
     ("Planets", planets),
     // These run code.
@@ -286,6 +287,30 @@ fn light() -> Document {
     debug_assert!(d.get(m).is_some());
     d.connect(Kind::Laser { angle: 0.0, color: None }, laser, Vec2::ZERO);
     d.connect(Kind::Laser { angle: 0.0, color: Some([0xFF, 0x3B, 0x3B]) }, red, Vec2::ZERO);
+    d
+}
+fn catapult() -> Document {
+    let mut d = Document::default();
+    // A ball rolls down onto a button.
+    for (x, y, w, h, turn) in [(-9.2, 4.6, 4.6, 0.2, -0.2), (-6.6, 0.6, 0.2, 1.2, 0.0), (-4.6, 1.4, 0.2, 2.8, 0.0)] {
+        let id = rect(&mut d, x, y, w, h, 9);
+        let b = d.get_mut(id).unwrap();
+        (b.fixed, b.angle) = (true, turn);
+    }
+    ball(&mut d, -10.8, 5.6, 0.4, 1);
+    let pad = rect(&mut d, -5.6, 0.2, 1.7, 0.4, 2);
+    let b = d.get_mut(pad).unwrap();
+    (b.fixed, b.button) = (true, 1);
+    // The button swings the arm, which throws the load at the tower.
+    let rest = rect(&mut d, -2.9, 0.45, 0.4, 0.9, 9);
+    d.get_mut(rest).unwrap().fixed = true;
+    poly(&mut d, vec![v(-3.4, 0.9), v(0.5, 0.9), v(0.5, 1.1), v(-3.2, 1.1), v(-3.2, 1.3), v(-3.4, 1.3)], 4);
+    d.connect(Kind::Hinge { motor: true, speed: 0.75, torque: 150_000.0, runs: Runs::Button(1) }, v(0.0, 1.0), Vec2::ZERO);
+    let load = ball(&mut d, -2.9, 1.4, 0.3, 5);
+    of(&mut d, load, 2);
+    for i in 0..18 {
+        rect(&mut d, 7.0 + (i % 3) as f32 * 0.72, 0.35 + (i / 3) as f32 * 0.7, 0.7, 0.7, i % 5);
+    }
     d
 }
 fn marbles() -> Document {

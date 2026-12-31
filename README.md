@@ -12,6 +12,7 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
 - **Connections**: hinges, motors, welds, springs, ropes, thrusters. They can break when the load gets too high. Motors and thrusters can obey the arrow keys.
 - **Light**: lasers in white or one colour. Any body can stop light, mirror it, or bend it like glass; a prism splits
   white light into its colours.
+- **Buttons**: motors and thrusters can work while something touches a button, or passes a zone that things fall through.
 - **Conveyor belts**: the surface of any body can carry things along.
 - **Glass**: shatters where it is hit, and what hit it flies on. Any body can be made brittle.
 - **Planets**: bodies can attract each other, so that planets circle a sun.
@@ -21,7 +22,7 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
 - **To learn from**: pens that draw paths, arrows for speed, graphs of speed and height, gravity of other planets.
 - **Code**: a small language makes things, moves them and reacts to clicks, keys, time and crashes. The editor colours it,
   marks the line with a mistake and lists all commands. Code can only touch its own scene, and is stopped if it never ends.
-- **Sixteen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Four show what code can do: two games, fireworks and a factory.
+- **Seventeen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Four show what code can do: two games, fireworks and a factory.
 - **Files**: its own `.hexasim`. Undo for 200 steps; unsaved work is stored every 30 seconds and offered after a crash.
 
 Press F1 for the mouse and keys.

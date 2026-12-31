@@ -47,6 +47,9 @@ pub struct Body {
     /// Shatters when a blow would change its speed by more than this, in metres per second. 0 is never.
     #[serde(skip_serializing_if = "is_zero")]
     pub brittle: f32,
+    /// With a number from 1 to 9 it is a button: what listens to that number works while something touches it.
+    #[serde(skip_serializing_if = "is_none")]
+    pub button: u8,
     pub light: Light,
     /// How scripts find it.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -70,12 +73,16 @@ impl Default for Body {
             bounce: m.3,
             belt: 0.0,
             brittle: 0.0,
+            button: 0,
             light: Light::Stops,
             name: String::new(),
         }
     }
 }
 
+fn is_none(v: &u8) -> bool {
+    *v == 0
+}
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
@@ -107,6 +114,10 @@ pub const COLORS: [[u8; 3]; 10] = [
 ];
 
 impl Body {
+    /// A button that things fall through, such as a light barrier.
+    pub fn zone(&self) -> bool {
+        self.button > 0 && self.fixed && !self.solid
+    }
     pub fn made_of(&mut self, m: &(&str, f32, f32, f32)) {
         (_, self.density, self.friction, self.bounce) = *m;
         self.brittle = if m.0 == "Glass" { GLASS } else { 0.0 };
@@ -179,6 +190,8 @@ pub enum Runs {
     Always,
     /// The left and right arrow keys, or up for a thruster.
     Keys,
+    /// While a button with this number is touched.
+    Button(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -524,6 +537,12 @@ impl Document {
         let ok = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() < 1e7);
         if self.bodies.len() > MAX_BODIES || self.links.len() > MAX_BODIES || self.water.len() > MAX_DROPS || self.code.len() > MAX_CODE || !ok(&[self.gravity.x, self.gravity.y, self.air]) {
             return Err(bad());
+        }
+        self.bodies.iter_mut().for_each(|b| b.button = b.button.min(9));
+        for l in &mut self.links {
+            if let Kind::Hinge { runs: Runs::Button(n), .. } | Kind::Thruster { runs: Runs::Button(n), .. } = &mut l.kind {
+                *n = (*n).clamp(1, 9);
+            }
         }
         let mut ids = std::collections::HashSet::new();
         for b in &self.bodies {

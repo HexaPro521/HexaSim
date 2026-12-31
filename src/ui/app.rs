@@ -108,7 +108,7 @@ pub struct App {
     pub speed: f32,
     /// The scene as it was when Play was pressed, and its number.
     start: Option<(Document, u64)>,
-    sim: Option<Sim>,
+    pub sim: Option<Sim>,
     script: Option<Script>,
     /// What is wrong with the code, what it printed, and its large words.
     pub fault: Option<Fault>,

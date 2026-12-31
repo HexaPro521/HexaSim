@@ -24,6 +24,8 @@ pub struct Input {
     pub down: bool,
     pub mouse: Vec2,
     pub press: bool,
+    /// The body under the finger or the pressed mouse.
+    pub finger: Option<u64>,
 }
 
 pub struct Sim {
@@ -34,6 +36,8 @@ pub struct Sim {
     motors: Vec<(usize, ImpulseJointHandle)>,
     /// All connections that carry something: their number in the document and the force on them now.
     loads: Vec<(usize, ImpulseJointHandle, f32)>,
+    /// The buttons that are touched now, a bit for each number.
+    pub pressed: u16,
 }
 
 const GROUND: Group = Group::GROUP_1;
@@ -166,11 +170,13 @@ impl Sim {
                 if let Some(s) = shape(b) {
                     let (own, with) = match (b.ground(), b.solid) {
                         (true, _) => (GROUND, THINGS | GHOSTS | WATER),
+                        _ if b.zone() => (THINGS, THINGS | WATER),
                         (_, true) => (THINGS, GROUND | THINGS | WATER),
                         _ => (GHOSTS, GROUND),
                     };
                     let c = ColliderBuilder::new(s).density(b.density).friction(b.friction).restitution(b.bounce).restitution_combine_rule(CoefficientCombineRule::Max).user_data(i as u128 + 1);
                     let c = if b.belt != 0.0 { c.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS) } else { c };
+                    let c = c.sensor(b.zone());
                     world.insert_collider(c.collision_groups(InteractionGroups::new(own, with, InteractionTestMode::And)), Some(h));
                 }
                 h
@@ -197,12 +203,30 @@ impl Sim {
             }
         }
         let drops = d.water.iter().map(|w| drop_body(w, d.air)).map(|(b, c)| world.insert(b, c).0).collect();
-        Sim { world, bodies, drops, motors, loads }
+        Sim { world, bodies, drops, motors, loads, pressed: 0 }
     }
 
     /// The force on a connection in newtons.
     pub fn load(&self, d: &Document, id: u64) -> Option<f32> {
         self.loads.iter().find(|l| d.links.get(l.0).is_some_and(|k| k.id == id)).map(|l| l.2)
+    }
+    fn touched(&self, d: &Document, finger: Option<u64>) -> u16 {
+        if d.bodies.iter().all(|b| b.button == 0) {
+            return 0;
+        }
+        let bit = |b: &Body| if (1..=9).contains(&b.button) { 1u16 << b.button } else { 0 };
+        let mut all = finger.and_then(|f| d.get(f)).map_or(0, bit);
+        let near = &self.world.narrow_phase;
+        let pairs = near.contact_pairs().filter(|p| p.has_any_active_contact()).map(|p| (p.collider1, p.collider2));
+        for (a, b) in pairs.chain(near.intersection_pairs().filter(|p| p.2).map(|p| (p.0, p.1))) {
+            let of = |c| self.world.colliders.get(c).and_then(|c| d.bodies.get((c.user_data as usize).wrapping_sub(1)));
+            let (a, b) = (of(a), of(b));
+            for (me, other) in [(a, b), (b, a)] {
+                // A button that lies on the ground is not pressed by that. Water has no body.
+                all |= me.filter(|_| other.is_none_or(|o| !o.ground())).map_or(0, bit);
+            }
+        }
+        all
     }
     /// Bodies that touch each other.
     pub fn touching(&self, d: &Document) -> Vec<(u64, u64)> {
@@ -247,15 +271,20 @@ impl Sim {
                 self.world.bodies[*h].set_linvel(w.v.clamp_length_max(40.0), true);
             }
         }
+        self.pressed = self.touched(d, input.finger);
+        let pressed = self.pressed;
         for (i, h) in &self.motors {
             let Kind::Hinge { speed, torque, runs, .. } = &d.links[*i].kind else { continue };
             let (go, on) = match runs {
                 Runs::Always => (*speed, true),
                 Runs::Keys => (*speed * input.turn, input.turn != 0.0),
+                Runs::Button(n) => (*speed, pressed >> n & 1 == 1),
             };
             if let Some(j) = self.world.impulse_joints.get_mut(*h, on) {
                 j.data.set_motor(JointAxis::AngX, 0.0, -go * std::f32::consts::TAU, 0.0, if on { 60.0 } else { 0.0 });
-                j.data.set_motor_max_force(JointAxis::AngX, *torque);
+                // Without the button it turns freely. With the keys it brakes.
+                let free = !on && matches!(runs, Runs::Button(_));
+                j.data.set_motor_max_force(JointAxis::AngX, if free { 0.0 } else { *torque });
             }
         }
         for h in &self.bodies {
@@ -278,7 +307,11 @@ impl Sim {
         let index = |id: u64| d.bodies.iter().position(|b| b.id == id);
         for l in &d.links {
             if let Kind::Thruster { force, angle, runs } = &l.kind
-                && (*runs == Runs::Always || input.up)
+                && match runs {
+                    Runs::Always => true,
+                    Runs::Keys => input.up,
+                    Runs::Button(n) => pressed >> n & 1 == 1,
+                }
                 && let Some(i) = index(l.a)
                 && !d.bodies[i].fixed
             {
@@ -447,6 +480,46 @@ mod tests {
         let want = std::f32::consts::TAU * (4.04f32.sqrt() / 9.81).sqrt();
         assert!((time - want).abs() < want * 0.03, "{time} {want}");
         assert!((d.get(id).unwrap().pos.distance(Vec2::new(0.0, 7.0)) - 4.04f32.sqrt()).abs() < 0.03);
+    }
+    #[test]
+    fn buttons_switch_motors_and_thrusters() {
+        let wheel = |button: Body| {
+            let mut d = Document::default();
+            let id = d.add(Body { form: Form::Box { w: 2.0, h: 0.2 }, pos: Vec2::new(0.0, 5.0), ..Default::default() });
+            d.connect(Kind::Hinge { motor: true, speed: 1.0, torque: 0.0, runs: Runs::Button(2) }, Vec2::new(0.0, 5.0), Vec2::new(0.0, 5.0)).unwrap();
+            let b = d.add(button);
+            (d, id, b)
+        };
+        let pad = Body { form: Form::Box { w: 1.0, h: 0.2 }, pos: Vec2::new(6.0, 0.1), button: 2, ..Default::default() };
+        let spin = |d: &Document, id| d.get(id).unwrap().spin.abs();
+        // It lies on the ground: that alone does nothing. Another number does nothing either.
+        let (mut d, id, b) = wheel(pad.clone());
+        run(&mut d, 1.0, Input::default());
+        assert!(spin(&d, id) < 0.01);
+        run(&mut d, 1.0, Input { finger: Some(b), ..Default::default() });
+        assert!(spin(&d, id) > 5.0, "{}", spin(&d, id));
+        let (mut d, id, _) = wheel(Body { button: 3, ..pad.clone() });
+        d.add(Body { form: Form::Circle { r: 0.3 }, pos: Vec2::new(6.0, 0.6), ..Default::default() });
+        run(&mut d, 1.0, Input::default());
+        assert!(spin(&d, id) < 0.01);
+        // Things and water press it, and a zone lets them through.
+        for (water, button) in [(false, pad.clone()), (true, pad.clone()), (false, Body { fixed: true, solid: false, pos: Vec2::new(6.0, 0.5), ..pad.clone() })] {
+            let zone = button.zone();
+            let (mut d, id, _) = wheel(button);
+            let start = Vec2::new(6.0, 1.0);
+            let ball = if water { d.splash(start); 0 } else { d.add(Body { form: Form::Circle { r: 0.3 }, pos: start, ..Default::default() }) };
+            run(&mut d, 1.2, Input::default());
+            assert!(spin(&d, id) > 5.0 || water, "{water} {zone}");
+            if zone {
+                assert!((d.get(ball).unwrap().pos.y - 0.3).abs() < 0.02);
+            }
+        }
+        let mut d = Document::default();
+        let r = d.add(Body { form: Form::Box { w: 0.5, h: 1.0 }, pos: Vec2::new(0.0, 0.5), ..Default::default() });
+        d.connect(Kind::Thruster { force: 1e5, angle: std::f32::consts::FRAC_PI_2, runs: Runs::Button(1) }, Vec2::new(0.0, 0.5), Vec2::ZERO).unwrap();
+        d.add(Body { fixed: true, solid: false, button: 1, pos: Vec2::new(0.0, 0.5), ..Default::default() });
+        run(&mut d, 0.5, Input::default());
+        assert!(d.get(r).unwrap().pos.y > 1.0);
     }
     #[test]
     fn a_motor_turns_clockwise_and_obeys_the_keys() {

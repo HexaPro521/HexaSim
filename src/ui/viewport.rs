@@ -63,6 +63,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         (Some(Act::Hold { id, on }), Some(at)) if app.playing => Some((*id, *on, at)),
         _ => None,
     };
+    app.input.finger = match (app.input.hold, at) {
+        (Some(h), _) => Some(h.0),
+        (_, Some(at)) if app.down && app.playing && app.tool == Tool::Move => app.doc.at(at).next().map(|b| b.id),
+        _ => None,
+    };
     draw(app, ui, r, at.filter(|_| view.hovered() || app.act.is_some()));
     if !app.words.is_empty() {
         let size = (r.width() / 14.0).clamp(20.0, 34.0);
@@ -435,7 +440,12 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
             belt(&p, &pts, b.belt, app.time, app.cam.scale, line.color);
         }
         p.add(Shape::closed_line(pts, line));
-        if b.fixed {
+        if b.button > 0 {
+            let on = app.playing && app.sim.as_ref().is_some_and(|s| s.pressed >> b.button & 1 == 1);
+            let size = (b.half().min_element() * cam.scale * 0.8).clamp(8.0, 18.0);
+            p.circle(to(b.pos), size, if on { pal.accent } else { pal.bg }, Stroke::new(1.5, pal.accent));
+            p.text(to(b.pos), egui::Align2::CENTER_CENTER, b.button, egui::FontId::proportional(size * 1.3), if on { pal.bg } else { pal.text });
+        } else if b.fixed {
             p.circle_filled(to(b.pos), 2.5, pal.bg.gamma_multiply(0.7));
         }
     }
@@ -549,7 +559,12 @@ fn link(app: &App, p: &egui::Painter, l: &Link, r: Rect, pal: hexa_ui::Palette) 
             let d = vec2(d.x, -d.y);
             let side = d.rot90();
             let k = (app.cam.scale * 0.25).clamp(9.0, 40.0);
-            if app.playing && (*runs == Runs::Always || app.input.up) {
+            let on = match runs {
+                Runs::Always => true,
+                Runs::Keys => app.input.up,
+                Runs::Button(n) => app.sim.as_ref().is_some_and(|s| s.pressed >> n & 1 == 1),
+            };
+            if app.playing && on {
                 let long = 1.5 + 0.25 * (app.time * 60.0).sin();
                 for (w, f) in [(1.0, theme::FLAME[0]), (0.55, theme::FLAME[1])] {
                     p.add(Shape::convex_polygon(vec![a + side * k * 0.4 * w, a - side * k * 0.4 * w, a - d * k * long * w], f, Stroke::NONE));
