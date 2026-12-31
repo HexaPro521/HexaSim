@@ -3,6 +3,7 @@
 pub mod app;
 pub mod code;
 pub mod dialogs;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
 pub mod motion;
 pub mod panels;

@@ -8,7 +8,6 @@ description = "HexaSim - physics to play with"
 [dependencies]
 hexa-ui = { path = "vendor/hexa-ui" }
 chrono = "0.4.46"
-eframe = "0.38.1"
 glam = { version = "0.33", features = ["serde"] }
 rhai = { version = "1.28", default-features = false, features = ["std", "no_module", "no_time", "no_custom_syntax"] }
 rapier2d = { version = "0.36.1", features = ["enhanced-determinism"] }
@@ -17,10 +16,13 @@ serde_json = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = "0.38.1"
 cpal = "0.18"
 rfd = "0.18.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# Not wgpu: its WebGL drawing fails in Safari on iPhones. This is also smaller.
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "web_screen_reader"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
