@@ -4,7 +4,7 @@ use crate::geom::{self, Vec2};
 use crate::model::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ALL: [(&str, fn() -> Document); 17] = [
+pub const ALL: [(&str, fn() -> Document); 18] = [
     ("Dominoes", dominoes),
     ("Car on hills", car),
     ("Newton's cradle", cradle),
@@ -16,6 +16,7 @@ pub const ALL: [(&str, fn() -> Document); 17] = [
     ("Rocket", rocket),
     ("Marble run", marbles),
     ("Button and catapult", catapult),
+    ("Gears", gears),
     ("Light and glass", light),
     ("Planets", planets),
     // These run code.
@@ -311,6 +312,40 @@ fn catapult() -> Document {
     for i in 0..18 {
         rect(&mut d, 7.0 + (i % 3) as f32 * 0.72, 0.35 + (i / 3) as f32 * 0.7, 0.7, 0.7, i % 5);
     }
+    d
+}
+/// A small motor turns ever larger gears, and the last one moves a piston.
+fn gears() -> Document {
+    let mut d = Document::default();
+    let mut last = 0;
+    for (i, (teeth, x, y)) in [(12, -5.0, 5.0), (40, -2.5, 5.3), (20, 0.0, 3.8), (60, 3.5, 5.0)].into_iter().enumerate() {
+        let id = d.add(Body { form: Form::Gear { teeth }, pos: v(x, y), color: COLORS[[4, 0, 2, 1][i]], friction: 0.1, ..Default::default() });
+        // Next to the one before, wherever the numbers above put it.
+        if let Some(b) = d.get(last).cloned() {
+            let far = geom::gear_radius(teeth) + b.half().x - 0.08;
+            d.get_mut(id).unwrap().pos = b.pos + (v(x, y) - b.pos).normalize() * far;
+            d.mesh(id);
+        }
+        let at = d.get(id).unwrap().pos;
+        d.connect(Kind::Hinge { motor: i == 0, speed: 1.0, torque: 20_000.0, runs: Runs::Always }, at, Vec2::ZERO);
+        last = id;
+    }
+    let mid = d.get(last).unwrap().pos;
+    let pin = mid + v(0.0, 1.6);
+    let block = rect(&mut d, pin.x + 6.0, mid.y, 1.0, 0.9, 5);
+    d.get_mut(block).unwrap().friction = 0.05;
+    for y in [-0.6, 0.6] {
+        let id = rect(&mut d, pin.x + 6.2, mid.y + y, 5.6, 0.25, 9);
+        (d.get_mut(id).unwrap().fixed, d.get_mut(id).unwrap().friction) = (true, 0.05);
+    }
+    let end = v(pin.x + 6.0, mid.y);
+    let (along, half) = (end - pin, (end - pin).perp().normalize() * 0.1);
+    // It reaches a little beyond both pins.
+    let (from, to) = (pin - along.normalize() * 0.15, end + along.normalize() * 0.15);
+    let rod = poly(&mut d, vec![from - half, to - half, to + half, from + half], 4);
+    d.get_mut(rod).unwrap().solid = false;
+    d.connect(HINGE, pin, Vec2::ZERO);
+    d.connect(HINGE, end, Vec2::ZERO);
     d
 }
 fn marbles() -> Document {

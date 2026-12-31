@@ -9,6 +9,7 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
 
 - **Bodies**: boxes, circles and any shape drawn by hand; wood, steel, stone, rubber, ice, glass, foam and more, or your own
   density, friction and bounce. A cut goes through anything.
+- **Gears**: with 10 to 300 teeth that push each other. A gear hangs on an axle and fits itself into the one next to it; the Motor tool drives it.
 - **Connections**: hinges, motors, welds, springs, ropes, thrusters. They can break when the load gets too high. Motors and thrusters can obey the arrow keys.
 - **Light**: lasers in white or one colour. Any body can stop light, mirror it, or bend it like glass; a prism splits
   white light into its colours.
@@ -22,7 +23,7 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
 - **To learn from**: pens that draw paths, arrows for speed, graphs of speed and height, gravity of other planets.
 - **Code**: a small language makes things, moves them and reacts to clicks, keys, time and crashes. The editor colours it,
   marks the line with a mistake and lists all commands. Code can only touch its own scene, and is stopped if it never ends.
-- **Seventeen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Four show what code can do: two games, fireworks and a factory.
+- **Eighteen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Four show what code can do: two games, fireworks and a factory.
 - **Files**: its own `.hexasim`. Undo for 200 steps; unsaved work is stored every 30 seconds and offered after a crash.
 
 Press F1 for the mouse and keys.

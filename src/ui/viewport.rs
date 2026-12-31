@@ -36,7 +36,7 @@ fn grips(b: &Body, cam: &Camera, r: Rect) -> [Pos2; 2] {
     let h = b.half();
     let up = cam.show(b.world(Vec2::new(0.0, h.y)), r);
     let out = turn(Vec2::Y, b.angle);
-    let corner = if matches!(b.form, Form::Circle { .. }) { h * std::f32::consts::FRAC_1_SQRT_2 } else { h };
+    let corner = if matches!(b.form, Form::Circle { .. } | Form::Gear { .. }) { h * std::f32::consts::FRAC_1_SQRT_2 } else { h };
     [up + vec2(out.x, -out.y) * 26.0, cam.show(b.world(Vec2::new(corner.x, -corner.y)), r)]
 }
 
@@ -251,7 +251,7 @@ fn begin(app: &mut App, r: Rect, at: Vec2, snap: Vec2, near: f32, shift: bool) {
         Tool::Pen => return app.connect(Kind::Pen, at, at),
         Tool::Laser => return app.connect(Kind::Laser { angle: 0.0, color: None }, at, at),
         Tool::Water => Some(Act::Water),
-        Tool::Box | Tool::Circle => Some(Act::Shape { line: vec![snap] }),
+        Tool::Box | Tool::Circle | Tool::Gear => Some(Act::Shape { line: vec![snap] }),
         Tool::Draw | Tool::Cut | Tool::Spring | Tool::Rope => Some(Act::Shape { line: vec![at] }),
     };
     if app.act == Some(Act::Water) {
@@ -291,7 +291,7 @@ fn go_on(app: &mut App, _r: Rect, at: Vec2, snap: Vec2) {
         Some(Act::Size) => {
             if let Some(b) = app.chosen.first().copied().and_then(|c| app.doc.get_mut(c)) {
                 let mut to = b.local(at);
-                if matches!(b.form, Form::Circle { .. }) {
+                if matches!(b.form, Form::Circle { .. } | Form::Gear { .. }) {
                     to = Vec2::splat(to.length());
                 }
                 b.resize(to);
@@ -304,7 +304,7 @@ fn go_on(app: &mut App, _r: Rect, at: Vec2, snap: Vec2) {
                 }
             } else {
                 line.truncate(1);
-                line.push(if matches!(app.tool, Tool::Box | Tool::Circle) { snap } else { at });
+                line.push(if matches!(app.tool, Tool::Box | Tool::Circle | Tool::Gear) { snap } else { at });
             }
             app.act = Some(Act::Shape { line });
         }
@@ -334,6 +334,12 @@ fn end(app: &mut App, ui: &Ui, act: Act, at: Vec2, snap: Vec2) {
                 app.chosen.extend(new);
             }
         }
+        // A gear that was let go next to another one fits into it.
+        Act::Move { gone, .. } if gone != Vec2::ZERO && !app.playing => {
+            if let [one] = app.chosen[..] {
+                app.doc.mesh(one);
+            }
+        }
         Act::Shape { line } => {
             let from = line[0];
             match app.tool {
@@ -348,6 +354,12 @@ fn end(app: &mut App, ui: &Ui, act: Act, at: Vec2, snap: Vec2) {
                 Tool::Circle => {
                     let r = from.distance(snap);
                     app.add(Form::Circle { r: if r > small { r } else { 0.5 } }, from);
+                }
+                Tool::Gear => {
+                    let r = from.distance(snap);
+                    app.add(Form::Gear { teeth: if r > small { geom::gear_teeth(r) } else { 20 } }, from);
+                    let id = app.chosen[0];
+                    app.doc.hang_gear(id);
                 }
                 Tool::Draw => match geom::from_line(&line, 1.5 / app.cam.scale) {
                     Some(o) => {
@@ -429,6 +441,11 @@ fn draw(app: &mut App, ui: &Ui, r: Rect, at: Option<Vec2>) {
         pts.iter().for_each(|v| m.colored_vertex(*v, c));
         m.indices = f.2.iter().flatten().copied().collect();
         p.add(m);
+        if let Form::Gear { teeth } = b.form {
+            let r = geom::gear_radius(teeth);
+            p.circle_stroke(to(b.pos), r * 0.72 * cam.scale, Stroke::new(1.0, line.color));
+            p.line_segment([to(b.world(Vec2::new(r * 0.72, 0.0))), to(b.world(Vec2::new(r * 0.9, 0.0)))], Stroke::new(2.0, line.color));
+        }
         if let Form::Circle { r: radius } = b.form {
             // Shows that it turns.
             p.line_segment([to(b.pos), to(b.world(Vec2::new(radius, 0.0)))], Stroke::new(1.2, line.color));
@@ -616,6 +633,11 @@ fn preview(app: &App, ui: &Ui, p: &egui::Painter, r: Rect, at: Option<Vec2>, pal
                 Tool::Circle => {
                     p.circle(to(a), a.distance(b) * app.cam.scale, fill, s);
                     note(b, format!("{:.2} m", a.distance(b) * 2.0));
+                }
+                Tool::Gear => {
+                    let teeth = geom::gear_teeth(a.distance(b));
+                    p.add(Shape::closed_line(geom::gear(teeth).iter().map(|v| to(a + *v)).collect(), s));
+                    note(b, format!("{teeth} teeth"));
                 }
                 Tool::Draw => {
                     p.add(Shape::line(line.iter().map(|v| to(*v)).collect(), s));

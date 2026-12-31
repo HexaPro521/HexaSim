@@ -53,6 +53,7 @@ pub enum Tool {
     Move,
     Box,
     Circle,
+    Gear,
     Draw,
     Water,
     Cut,

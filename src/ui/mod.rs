@@ -215,7 +215,7 @@ fn keys(app: &mut App, ctx: &egui::Context) {
         app.fit = true;
     }
     use Key::*;
-    let tools = [Num1, Num2, Num3, Num4, Num5, Num6, H, M, W, S, R, T, P, L];
+    let tools = [Num1, Num2, Num3, G, Num4, Num5, Num6, H, M, W, S, R, T, P, L];
     for (k, t) in tools.into_iter().zip(panels::TOOLS.iter().copied().flatten()) {
         if hit(k) {
             app.tool = t.0;

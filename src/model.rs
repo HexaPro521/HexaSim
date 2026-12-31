@@ -10,6 +10,8 @@ pub enum Form {
     Box { w: f32, h: f32 },
     /// Around its centre of mass.
     Poly(Outline),
+    /// A gear. See `geom::gear`.
+    Gear { teeth: u32 },
     /// Everything below its own y = 0.
     Ground,
 }
@@ -137,6 +139,7 @@ impl Body {
             Form::Circle { r } => (0..48).map(|i| Vec2::from_angle(i as f32 / 48.0 * TAU) * *r).collect(),
             Form::Box { w, h } => [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x * w / 2.0, y * h / 2.0)).to_vec(),
             Form::Poly(o) => o.clone(),
+            Form::Gear { teeth } => geom::gear(*teeth),
             Form::Ground => vec![],
         }
     }
@@ -146,6 +149,7 @@ impl Body {
             Form::Circle { r } => p.length() <= *r,
             Form::Box { w, h } => p.x.abs() <= w / 2.0 && p.y.abs() <= h / 2.0,
             Form::Poly(o) => geom::inside(o, p),
+            Form::Gear { teeth } => p.length() <= geom::gear_radius(*teeth),
             Form::Ground => p.y <= 0.0,
         }
     }
@@ -154,6 +158,7 @@ impl Body {
             Form::Circle { r } => TAU / 2.0 * r * r,
             Form::Box { w, h } => w * h,
             Form::Poly(o) => geom::area(o),
+            Form::Gear { teeth } => geom::area(&geom::gear(*teeth)),
             Form::Ground => 0.0,
         };
         a * self.density
@@ -162,6 +167,7 @@ impl Body {
     pub fn half(&self) -> Vec2 {
         match &self.form {
             Form::Circle { r } => Vec2::splat(*r),
+            Form::Gear { teeth } => Vec2::splat(geom::gear_reach(*teeth)),
             Form::Box { w, h } => Vec2::new(*w, *h) / 2.0,
             Form::Poly(o) => o.iter().fold(Vec2::ZERO, |m, p| m.max(p.abs())),
             Form::Ground => Vec2::ZERO,
@@ -173,6 +179,7 @@ impl Body {
         let to = to.abs().max(Vec2::splat(0.03));
         match &mut self.form {
             Form::Circle { r } => *r = to.max_element(),
+            Form::Gear { teeth } => *teeth = geom::gear_teeth(to.max_element()),
             Form::Box { w, h } => (*w, *h) = (to.x * 2.0, to.y * 2.0),
             Form::Poly(o) => {
                 let k = (to.length() / old.length().max(1e-6)).clamp(0.05, 20.0);
@@ -323,6 +330,38 @@ impl Document {
         };
         [a, b]
     }
+    /// For a new gear: slides well, fits into its neighbour, and hangs on an axle.
+    pub fn hang_gear(&mut self, id: u64) {
+        if let Some(b) = self.get_mut(id) {
+            b.friction = b.friction.min(0.1);
+        }
+        self.mesh(id);
+        if let Some(at) = self.get(id).map(|b| b.pos) {
+            self.connect(Kind::Hinge { motor: false, speed: 0.5, torque: 0.0, runs: Runs::Always }, at, at);
+        }
+    }
+    /// Moves and turns a gear so that its teeth fit into those of a gear next to it, if one is close.
+    pub fn mesh(&mut self, id: u64) -> bool {
+        let Some(b) = self.get(id) else { return false };
+        let Form::Gear { teeth } = b.form else { return false };
+        let (pos, angle, n) = (b.pos, b.angle, teeth as f32);
+        let near = self.bodies.iter().filter(|o| o.id != id && o.solid).filter_map(|o| {
+            let Form::Gear { teeth } = o.form else { return None };
+            let far = geom::gear_radius(teeth) + geom::gear_radius(n as u32);
+            let off = (o.pos.distance(pos) - far).abs();
+            (off < 0.25).then_some((off, o.pos, o.angle, teeth as f32, far))
+        });
+        let Some((_, at, turned, other, far)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else { return false };
+        let way = (pos - at).to_angle();
+        let to = at + Vec2::from_angle(way) * far;
+        // A tooth of one comes where the other has a gap. The smallest turn that does it is enough.
+        let step = TAU / n;
+        let want = way + TAU / 2.0 - step / 2.0 + other * (way - turned) / n;
+        let by = (want - angle + step / 2.0).rem_euclid(step) - step / 2.0;
+        let ids = self.group(&[id]);
+        self.shift(&ids, to - pos, pos, by);
+        true
+    }
     /// Connects what is at two points. None if there is nothing to connect.
     pub fn connect(&mut self, mut kind: Kind, p: Vec2, q: Vec2) -> Option<u64> {
         let single = kind.single();
@@ -342,6 +381,16 @@ impl Document {
                 _ => return None,
             }
         };
+        // A motor for something that hangs there already.
+        if let Kind::Hinge { motor: true, speed, torque, runs } = kind {
+            let (own, mass) = (self.get(a)?.pos, self.get(a)?.mass() * self.get(a)?.half().max_element());
+            let there = |l: &&mut Link| l.a == a && l.b == b && matches!(l.kind, Kind::Hinge { motor: false, .. });
+            let place = self.get(a)?.local(p);
+            if let Some(l) = self.links.iter_mut().filter(there).find(|l| l.pa.distance(place) < 0.15 || l.pa == Vec2::ZERO && own.distance(p) < 0.3) {
+                l.kind = Kind::Hinge { motor: true, speed, torque: if torque == 0.0 { nice(mass * 12.0) } else { torque }, runs };
+                return Some(l.id);
+            }
+        }
         let mass = self.get(a)?.mass();
         let own = self.get(a)?;
         match &mut kind {
@@ -550,6 +599,7 @@ impl Document {
                 Form::Circle { r } => *r > 0.0 && ok(&[*r]),
                 Form::Box { w, h } => *w > 0.0 && *h > 0.0 && ok(&[*w, *h]),
                 Form::Poly(o) => (3..=2000).contains(&o.len()) && o.iter().all(|p| ok(&[p.x, p.y])) && geom::area(o) > 0.0,
+                Form::Gear { teeth } => geom::TEETH.contains(teeth),
                 Form::Ground => true,
             };
             let n = [b.pos.x, b.pos.y, b.angle, b.vel.x, b.vel.y, b.spin, b.density, b.friction, b.bounce];

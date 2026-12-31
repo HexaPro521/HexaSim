@@ -19,6 +19,42 @@ pub fn centroid(o: &[Vec2]) -> Vec2 {
     let s: Vec2 = (0..o.len()).map(|i| (o[i] - z, o[(i + 1) % o.len()] - z)).map(|(p, q)| (p + q) * p.perp_dot(q)).sum();
     z + s / (6.0 * a)
 }
+/// Teeth of all gears have the same size, so that every gear fits every other one.
+const TOOTH: f32 = 0.1;
+pub const TEETH: std::ops::RangeInclusive<u32> = 10..=300;
+/// Where the teeth of two gears meet: their middles are as far apart as both of these together.
+pub fn gear_radius(teeth: u32) -> f32 {
+    teeth as f32 * TOOTH / 2.0
+}
+/// How far it reaches with its teeth.
+pub fn gear_reach(teeth: u32) -> f32 {
+    gear_radius(teeth) + TOOTH * 0.8
+}
+pub fn gear_teeth(radius: f32) -> u32 {
+    ((radius * 2.0 / TOOTH).round() as u32).clamp(*TEETH.start(), *TEETH.end())
+}
+/// The corners of one tooth after the other, eight each. The first tooth points to the right.
+/// The flanks are involutes, which push evenly all the way through.
+pub fn gear(teeth: u32) -> Outline {
+    use std::f32::consts::{PI, TAU};
+    let r = gear_radius(teeth);
+    let slope = 25f32.to_radians();
+    let base = r * slope.cos();
+    let roll = |x: f32| if x > base { (base / x).acos() } else { 0.0 };
+    let inv = |a: f32| a.tan() - a;
+    // A little room between the teeth, or they would jam.
+    let half = PI / 2.0 / teeth as f32 * 0.95;
+    let (low, high) = (r - TOOTH, gear_reach(teeth));
+    let side: [(f32, f32); 4] = [0.0, 0.4, 0.7, 1.0].map(|k| low + (high - low) * k).map(|x| (x, half + inv(slope) - inv(roll(x))));
+    let mut o = vec![];
+    for i in 0..teeth {
+        let mid = i as f32 / teeth as f32 * TAU;
+        o.extend(side.iter().map(|(x, a)| Vec2::from_angle(mid - a) * *x));
+        o.extend(side.iter().rev().map(|(x, a)| Vec2::from_angle(mid + a) * *x));
+    }
+    o
+}
+
 pub fn inside(o: &[Vec2], p: Vec2) -> bool {
     let mut on = false;
     for i in 0..o.len() {

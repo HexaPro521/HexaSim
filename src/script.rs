@@ -74,6 +74,7 @@ pub const COMMANDS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("box(x, y, width, height)", "A box. Keep it: let b = box(0, 5, 1, 1);"),
             ("circle(x, y, radius)", "A circle"),
+            ("gear(x, y, teeth)", "A gear with 10 to 300 teeth, on an axle. It fits into a gear next to it"),
             ("polygon([[0,1], [2,1], [1,3]])", "Any shape"),
             ("water(x, y)", "A drop of water"),
             ("find(\"name\")", "A body with this name. It gets one under Properties."),
@@ -264,6 +265,8 @@ fn resize(b: &mut Body, v: &Dynamic, what: u8) -> R<Then> {
         (Form::Box { h, .. }, 1) => *h = n,
         (Form::Circle { r }, 2) => *r = n,
         (Form::Circle { r }, _) => *r = n / 2.0,
+        (Form::Gear { teeth }, 2) => *teeth = geom::gear_teeth(n),
+        (Form::Gear { teeth }, _) => *teeth = geom::gear_teeth(n / 2.0),
         (Form::Box { .. }, _) => return no("A box has a width and a height, no radius"),
         _ => return no("The size of this shape cannot be changed"),
     }
@@ -340,6 +343,15 @@ fn engine(ctx: &Shared) -> Engine {
     }
     add!("box", |c, x: Dynamic, y: Dynamic, w: Dynamic, h: Dynamic| -> Thing { c.add(Form::Box { w: size(&w)?, h: size(&h)? }, point(&x, &y)?) });
     add!("circle", |c, x: Dynamic, y: Dynamic, r: Dynamic| -> Thing { c.add(Form::Circle { r: size(&r)? }, point(&x, &y)?) });
+    add!("gear", |c, x: Dynamic, y: Dynamic, teeth: Dynamic| -> Thing {
+        let teeth = size(&teeth)?.round() as u32;
+        if !geom::TEETH.contains(&teeth) {
+            return no("A gear has 10 to 300 teeth");
+        }
+        let t = c.add(Form::Gear { teeth }, point(&x, &y)?)?;
+        c.doc.hang_gear(t.0);
+        Ok(t)
+    });
     add!("polygon", |c, points: Array| -> Thing {
         let mut o = vec![];
         for p in points.iter().take(500) {

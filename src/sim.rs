@@ -3,6 +3,7 @@
 
 use crate::geom::{self, Vec2};
 use crate::model::{Body, Document, Drop, Form, Kind, Runs};
+use std::f32::consts::{PI, TAU};
 use rapier2d::prelude::*;
 
 /// Seconds in one step.
@@ -36,8 +37,21 @@ pub struct Sim {
     motors: Vec<(usize, ImpulseJointHandle)>,
     /// All connections that carry something: their number in the document and the force on them now.
     loads: Vec<(usize, ImpulseJointHandle, f32)>,
+    /// Gears on axles whose teeth are in each other.
+    pairs: Vec<[Gear; 2]>,
     /// The buttons that are touched now, a bit for each number.
     pub pressed: u16,
+}
+
+/// A gear that is held by an axle. Two of them are coupled exactly, because many heavy teeth in a row
+/// would slip through each other. Loose gears only have their teeth.
+#[derive(Clone, Copy)]
+struct Gear {
+    body: RigidBodyHandle,
+    /// What the axle is on. None is the background.
+    on: Option<RigidBodyHandle>,
+    teeth: f32,
+    r: f32,
 }
 
 const GROUND: Group = Group::GROUP_1;
@@ -98,11 +112,24 @@ fn flow(w: &mut [Drop]) {
     }
 }
 
+/// How far the teeth are from the middle of the gaps, as a part of a tooth: from -PI to PI, 0 is exact.
+fn phase(g: &Gear, h: &Gear, p: Vec2, q: Vec2, a: f32, b: f32) -> f32 {
+    let way = (q - p).to_angle();
+    let e = g.teeth * (a - way) + h.teeth * (b - way - PI) + PI;
+    (e + PI).rem_euclid(TAU) - PI
+}
+
 fn shape(b: &Body) -> Option<SharedShape> {
     Some(match &b.form {
         Form::Circle { r } => SharedShape::ball(*r),
         Form::Box { w, h } => SharedShape::cuboid(w / 2.0, h / 2.0),
         Form::Ground => SharedShape::halfspace(Vector::Y),
+        Form::Gear { teeth } => {
+            let o = geom::gear(*teeth);
+            let middle: Vec<Vec2> = o.chunks(8).flat_map(|t| [t[0], t[7]]).collect();
+            let parts = std::iter::once(middle).chain(o.chunks(8).map(<[Vec2]>::to_vec));
+            SharedShape::compound(parts.filter_map(|p| Some((Pose::IDENTITY, SharedShape::convex_polyline(p)?))).collect())
+        }
         Form::Poly(o) if geom::convex(o) => SharedShape::convex_polyline(o.clone())?,
         Form::Poly(o) => {
             let parts: Vec<_> = geom::triangles(o)
@@ -202,8 +229,117 @@ impl Sim {
                 motors.push((i, h));
             }
         }
+        // Gears that turn around their middle, and those that fit into each other.
+        let gears: Vec<(Gear, &Body)> = d.bodies.iter().zip(&bodies).filter(|(b, _)| b.solid).filter_map(|(b, h)| {
+            let Form::Gear { teeth } = b.form else { return None };
+            let axle = d.links.iter().filter(|l| matches!(l.kind, Kind::Hinge { .. })).find_map(|l| {
+                if l.a == b.id && l.pa.length() < 0.02 {
+                    Some(l.b.and_then(find))
+                } else if l.b == Some(b.id) && l.pb.length() < 0.02 {
+                    Some(find(l.a))
+                } else {
+                    None
+                }
+            });
+            let on = if b.fixed { None } else { axle? };
+            Some((Gear { body: *h, on, teeth: teeth as f32, r: geom::gear_radius(teeth) }, b))
+        }).collect();
+        let mut pairs = vec![];
+        for (i, (g, a)) in gears.iter().enumerate() {
+            for (h, b) in &gears[i + 1..] {
+                if (a.pos.distance(b.pos) - g.r - h.r).abs() < 0.02 && phase(g, h, a.pos, b.pos, a.angle, b.angle).abs() < 0.9 && !(a.fixed && b.fixed) {
+                    // Holds nothing, but the teeth do not touch any more.
+                    world.insert_impulse_joint(g.body, h.body, GenericJointBuilder::new(JointAxesMask::empty()).contacts_enabled(false).build());
+                    pairs.push([*g, *h]);
+                }
+            }
+        }
         let drops = d.water.iter().map(|w| drop_body(w, d.air)).map(|(b, c)| world.insert(b, c).0).collect();
-        Sim { world, bodies, drops, motors, loads, pressed: 0 }
+        Sim { world, bodies, drops, motors, loads, pairs, pressed: 0 }
+    }
+    /// Makes the teeth of coupled gears go equally fast, with the force that they put on each other.
+    /// `back`: also brings them back to where they belong.
+    fn couple(&mut self, back: bool) {
+        if self.pairs.is_empty() {
+            return;
+        }
+        let bodies = &mut self.world.bodies;
+        // What a push between two teeth does to the bodies: which one, sideways, and turning.
+        let mut moved: Vec<RigidBodyHandle> = vec![];
+        let mut rows: Vec<Vec<(usize, Vec2, f32)>> = vec![];
+        let mut slip = vec![];
+        for [g, h] in &self.pairs {
+            let (a, b) = (&bodies[g.body], &bodies[h.body]);
+            let (p, q) = (a.translation(), b.translation());
+            if (p.distance(q) - g.r - h.r).abs() > 0.05 {
+                continue;
+            }
+            let t = (q - p).normalize_or_zero().perp();
+            let off = phase(g, h, p, q, a.rotation().angle(), b.rotation().angle()) * g.r / g.teeth;
+            let mut now = if back { (off * 0.2 / STEP).clamp(-2.0, 2.0) } else { 0.0 };
+            let mut row = vec![];
+            for (g, at, t) in [(g, p, t), (h, q, -t)] {
+                let on = g.on.map(|o| (o, t, (at - bodies[o].center_of_mass()).perp_dot(t)));
+                for (body, side, turn) in [(g.body, Vec2::ZERO, g.r)].into_iter().chain(on) {
+                    now += bodies[body].linvel().dot(side) + bodies[body].angvel() * turn;
+                    let i = moved.iter().position(|m| *m == body).unwrap_or_else(|| {
+                        moved.push(body);
+                        moved.len() - 1
+                    });
+                    row.push((i, side, turn));
+                }
+            }
+            rows.push(row);
+            slip.push(now);
+        }
+        let ease: Vec<(f32, f32)> = moved.iter().map(|m| bodies[*m].mass_properties()).map(|m| (m.effective_inv_mass.x, m.effective_world_inv_inertia)).collect();
+        // The change of speed of every body from these pushes.
+        let change = |push: &[f32]| {
+            let mut v = vec![(Vec2::ZERO, 0.0); ease.len()];
+            for (row, x) in rows.iter().zip(push) {
+                for (i, side, turn) in row {
+                    v[*i].0 += *side * *x * ease[*i].0;
+                    v[*i].1 += turn * x * ease[*i].1;
+                }
+            }
+            v
+        };
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a * b) as f64).sum::<f64>();
+        // All at once (conjugate gradients): one after the other is too slow with a light gear between heavy ones.
+        let scale: Vec<f32> = rows.iter().map(|r| r.iter().map(|(i, side, turn)| side.length_squared() * ease[*i].0 + turn * turn * ease[*i].1).sum::<f32>().max(1e-12)).collect();
+        let small = dot(&slip, &slip) * 1e-10 + 1e-12;
+        let mut push = vec![0.0f32; slip.len()];
+        let mut rest = slip;
+        let ready = |r: &[f32]| r.iter().zip(&scale).map(|(r, s)| r / s).collect::<Vec<f32>>();
+        let mut way = ready(&rest);
+        let mut size = dot(&rest, &way);
+        for _ in 0..push.len() * 2 + 4 {
+            if dot(&rest, &rest) <= small {
+                break;
+            }
+            let v = change(&way);
+            let does: Vec<f32> = rows.iter().map(|r| r.iter().map(|(i, side, turn)| v[*i].0.dot(*side) + v[*i].1 * turn).sum()).collect();
+            let k = size / dot(&way, &does);
+            // Gears in a ring can block each other.
+            if !k.is_finite() || k <= 0.0 {
+                break;
+            }
+            for i in 0..push.len() {
+                push[i] += way[i] * k as f32;
+                rest[i] -= does[i] * k as f32;
+            }
+            let z = ready(&rest);
+            let new = dot(&rest, &z);
+            way = z.iter().zip(&way).map(|(z, w)| z + w * (new / size) as f32).collect();
+            size = new;
+        }
+        for (m, (v, w)) in moved.iter().zip(change(&push)) {
+            let b = &mut bodies[*m];
+            if b.is_dynamic() {
+                b.set_linvel(b.linvel() - v, true);
+                b.set_angvel(b.angvel() - w, true);
+            }
+        }
     }
 
     /// The force on a connection in newtons.
@@ -333,11 +469,13 @@ impl Sim {
             let spin = b.angvel();
             b.set_angvel(spin * 0.98, true);
         }
+        self.couple(true);
         if d.bodies.iter().any(|b| b.belt != 0.0) {
             self.world.step_with_events(&Belts(d.bodies.iter().map(|b| b.belt).collect()), &());
         } else {
             self.world.step();
         }
+        self.couple(false);
 
         // The impulses are those of one of the parts that a step is made of.
         let parts = self.world.integration_parameters.num_solver_iterations as f32;
@@ -704,6 +842,91 @@ mod tests {
             assert!(d.get(d.links[0].a).is_some() && (d.links[0].a != id || !through || d.get(id).is_some()));
             assert!(d.bodies.iter().all(|b| b.pos.is_finite() && b.vel.length() < speed * 2.0));
         }
+    }
+    #[test]
+    fn gears_turn_each_other() {
+        for (n, m, way, turned) in [(10, 30, 0.0, 0.0), (20, 20, 1.0, 0.3), (45, 12, -2.4, 1.1), (16, 80, 3.0, -0.7)] {
+            let mut d = Document::default();
+            let gear = |teeth, pos| Body { pos, friction: 0.1, ..body(Form::Gear { teeth }, 0.0, 0.0) };
+            let at = Vec2::new(0.0, 20.0);
+            let a = d.add(Body { angle: turned, ..gear(n, at) });
+            // Put down by hand, not exactly.
+            let far = geom::gear_radius(n) + geom::gear_radius(m) + 0.1;
+            let b = d.add(gear(m, at + Vec2::from_angle(way) * far));
+            assert!(d.mesh(b));
+            let [p, q] = [a, b].map(|i| d.get(i).unwrap().clone());
+            for (p, q) in [(&p, &q), (&q, &p)] {
+                let o = q.outline();
+                assert!(!p.outline().iter().any(|c| geom::inside(&o, q.local(p.world(*c)))), "{n} and {m} overlap");
+            }
+            assert!((p.mass() / (p.density * std::f32::consts::PI * geom::gear_radius(n).powi(2)) - 1.0).abs() < 0.12);
+            d.connect(Kind::Hinge { motor: true, speed: 0.5, torque: 1e6, runs: Runs::Always }, p.pos, Vec2::ZERO).unwrap();
+            d.connect(Kind::Hinge { motor: false, speed: 0.0, torque: 0.0, runs: Runs::Always }, q.pos, Vec2::ZERO).unwrap();
+            let (mut s, mut gone, mut last) = (Sim::new(&d), [0.0f32; 2], [p.angle, q.angle]);
+            for _ in 0..600 {
+                assert!(s.step(&mut d, &Input::default()));
+                for (k, i) in [a, b].into_iter().enumerate() {
+                    let now = d.get(i).unwrap().angle;
+                    gone[k] += Vec2::from_angle(last[k]).angle_to(Vec2::from_angle(now));
+                    last[k] = now;
+                }
+            }
+            println!("{n} and {m}: {gone:?}");
+            // Never more than the room between two teeth away from the exact ratio.
+            assert!(gone[0] < -12.0, "{gone:?}");
+            assert!((gone[0] * n as f32 + gone[1] * m as f32).abs() < 0.6, "{n} {m} {gone:?}");
+        }
+    }
+    #[test]
+    fn a_long_train_and_a_planet_gear() {
+        let mut d = Document::default();
+        let gear = |teeth, pos| Body { pos, friction: 0.1, ..body(Form::Gear { teeth }, 0.0, 0.0) };
+        let axle = |motor| Kind::Hinge { motor, speed: 0.5, torque: 1e7, runs: Runs::Always };
+        let (mut at, mut ids) = (Vec2::new(0.0, 30.0), vec![]);
+        for (i, n) in [20, 60, 15, 80, 30, 50].into_iter().enumerate() {
+            at.x += geom::gear_radius(n);
+            let id = d.add(gear(n, at));
+            assert_eq!(d.mesh(id), i > 0);
+            d.connect(axle(i == 0), d.get(id).unwrap().pos, Vec2::ZERO);
+            ids.push((id, n as f32 * if i % 2 == 0 { 1.0 } else { -1.0 }));
+            at.x += geom::gear_radius(n);
+        }
+        run(&mut d, 4.0, Input::default());
+        let s: Vec<f32> = ids.iter().map(|(i, n)| d.get(*i).unwrap().spin * n).collect();
+        assert!(s.iter().all(|x| (x / s[0] - 1.0).abs() < 0.03) && (s[0] / 20.0 + PI).abs() < 0.2, "{s:?}");
+        // A gear on an arm rolls around one that stands still.
+        let mut d = Document { gravity: Vec2::ZERO, ..Default::default() };
+        let mid = Vec2::new(0.0, 30.0);
+        d.add(Body { fixed: true, ..gear(40, mid) });
+        let arm = d.add(Body { solid: false, ..body(Form::Box { w: 7.0, h: 0.3 }, 0.0, 30.0) });
+        let planet = d.add(gear(20, mid + Vec2::new(3.0, 0.0)));
+        assert!(d.mesh(planet));
+        let to = d.get(planet).unwrap().pos;
+        d.links.push(crate::model::Link { id: 900, kind: axle(true), a: arm, b: None, pa: Vec2::ZERO, pb: mid, breaks: None });
+        d.links.push(crate::model::Link { id: 901, kind: axle(false), a: planet, b: Some(arm), pa: Vec2::ZERO, pb: to - mid, breaks: None });
+        let mut s = Sim::new(&d);
+        assert_eq!(s.pairs.len(), 1);
+        for _ in 0..480 {
+            assert!(s.step(&mut d, &Input::default()));
+        }
+        let (a, p) = (d.get(arm).unwrap(), d.get(planet).unwrap());
+        assert!((a.spin + PI).abs() < 0.2 && (p.spin / a.spin - 3.0).abs() < 0.05, "{} {}", a.spin, p.spin);
+        assert!((p.pos.distance(mid) - 3.0).abs() < 0.02);
+    }
+    #[test]
+    fn the_gears_move_the_piston() {
+        let mut d = crate::scenes::ALL.iter().find(|s| s.0 == "Gears").unwrap().1();
+        let block = d.bodies.iter().find(|b| matches!(b.form, Form::Box { w: 1.0, .. })).unwrap().id;
+        let start = d.get(block).unwrap().pos;
+        let (mut s, mut lo, mut hi) = (Sim::new(&d), start.x, start.x);
+        for _ in 0..(14.0 / STEP) as usize {
+            assert!(s.step(&mut d, &Input::default()));
+            let p = d.get(block).unwrap().pos;
+            assert!((p.y - start.y).abs() < 0.1, "it stays between the rails: {p}");
+            (lo, hi) = (lo.min(p.x), hi.max(p.x));
+        }
+        // Twice as far as the pin is from the middle of the gear.
+        assert!((hi - lo - 3.2).abs() < 0.2, "{lo} to {hi}");
     }
     #[test]
     fn a_scene_full_of_glass_stays_quick() {

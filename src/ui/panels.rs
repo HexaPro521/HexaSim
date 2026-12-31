@@ -133,13 +133,14 @@ pub const TOOLS: [&[(Tool, &str, &str)]; 3] = [
         (Tool::Move, "Move", "Choose and move. While it runs: pull things. (1)"),
         (Tool::Box, "Box", "Drag from corner to corner. Shift makes a square. (2)"),
         (Tool::Circle, "Circle", "Drag from the middle (3)"),
+        (Tool::Gear, "Gear", "Drag from the middle. It hangs on an axle and fits into a gear next to it. (G)"),
         (Tool::Draw, "Draw", "Draw any shape by hand (4)"),
         (Tool::Water, "Water", "Hold to pour water (5)"),
         (Tool::Cut, "Cut", "Drag a line through bodies to cut them (6)"),
     ],
     &[
         (Tool::Hinge, "Hinge", "Click where two bodies lie over each other. On a single body it hangs on the background. (H)"),
-        (Tool::Motor, "Motor", "A hinge that turns by itself or with the arrow keys (M)"),
+        (Tool::Motor, "Motor", "A hinge that turns by itself or with the arrow keys. Click the middle of a gear or wheel to drive it. (M)"),
         (Tool::Weld, "Weld", "Holds two bodies together, or one to the background (W)"),
         (Tool::Spring, "Spring", "Drag from one body to another, or to the background (S)"),
         (Tool::Rope, "Rope", "Drag from one body to another, or to the background (R)"),
@@ -342,6 +343,7 @@ fn bodies(app: &mut App, ui: &mut Ui) {
         Form::Circle { .. } => "Circle".into(),
         Form::Box { .. } => "Box".into(),
         Form::Poly(_) => "Shape".into(),
+        Form::Gear { .. } => "Gear".into(),
         Form::Ground => "Ground".into(),
     };
     head(ui, &name);
@@ -392,6 +394,12 @@ fn bodies(app: &mut App, ui: &mut Ui) {
                 let mut d = *r * 2.0;
                 if num(ui, "Diameter", &mut d, " m", 0.06..=1000.0) {
                     *r = d / 2.0;
+                }
+            }
+            Form::Gear { teeth } => {
+                let mut n = *teeth as f32;
+                if num(ui, "Teeth", &mut n, "", *crate::geom::TEETH.start() as f32..=*crate::geom::TEETH.end() as f32) {
+                    *teeth = n.round() as u32;
                 }
             }
             Form::Box { w, h } => {

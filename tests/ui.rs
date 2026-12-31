@@ -448,3 +448,25 @@ fn a_button_starts_the_catapult() {
     h.run_steps(3);
     assert_eq!(app(&mut h).sim.as_ref().unwrap().pressed, 0);
 }
+
+#[test]
+fn gears_are_drawn_and_driven() {
+    let mut h = start();
+    press(&mut h, "Gear");
+    line(&mut h, (-3.0, 3.0), (-2.0, 3.0));
+    line(&mut h, (-0.4, 3.0), (1.1, 3.0));
+    let a = app(&mut h);
+    let gears: Vec<Body> = a.doc.bodies.iter().filter(|b| !b.ground()).cloned().collect();
+    assert_eq!((gears.len(), a.doc.links.len()), (2, 2));
+    let r = gears[0].pos.distance(gears[1].pos);
+    let teeth: Vec<u32> = gears.iter().map(|b| if let Form::Gear { teeth } = b.form { teeth } else { panic!() }).collect();
+    assert!((r - (teeth[0] + teeth[1]) as f32 * 0.05).abs() < 0.001, "{r} {teeth:?}");
+    press(&mut h, "Motor");
+    tap(&mut h, gears[0].pos.x, gears[0].pos.y);
+    assert_eq!(app(&mut h).doc.links.len(), 2, "the axle becomes a motor");
+    shot(&mut h, "gears");
+    play(&mut h, 1.5);
+    let b = &app(&mut h).doc.bodies;
+    let (p, q) = (b.iter().find(|b| b.id == gears[0].id).unwrap().spin, b.iter().find(|b| b.id == gears[1].id).unwrap().spin);
+    assert!(p.abs() > 0.5 && p * q < 0.0, "{p} {q}");
+}
