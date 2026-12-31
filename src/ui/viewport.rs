@@ -109,6 +109,21 @@ fn pad(app: &mut App, ui: &mut Ui, r: Rect) {
             app.input.down |= name == "Down";
         }
     }
+    // Other keys that the code asks for, left of the arrows.
+    let more: Vec<&str> = crate::sim::KEYS[4..].iter().copied().filter(|k| app.wants(k)).take(6).collect();
+    let right = r.right() - 44.0 - if up || down { k } else { 0.0 };
+    for (i, name) in more.into_iter().enumerate() {
+        let c = Pos2::new(right - k * (i % 2) as f32, y - k * (i / 2) as f32);
+        let b = ui.interact(Rect::from_center_size(c, vec2(56.0, 56.0)), Id::unique(("key", name)), Sense::drag());
+        let words = name[..1].to_uppercase() + &name[1..];
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &words));
+        let on = b.is_pointer_button_down_on();
+        ui.painter().circle(c, 27.0, if on { pal.accent.gamma_multiply(0.5) } else { pal.panel.gamma_multiply(0.8) }, Stroke::new(1.0, pal.line));
+        ui.painter().text(c, egui::Align2::CENTER_CENTER, &words, egui::FontId::proportional(if name.len() > 1 { 13.0 } else { 18.0 }), pal.text);
+        if on {
+            app.input.held |= crate::sim::key(name).unwrap_or(0);
+        }
+    }
 }
 
 fn fit(app: &mut App, r: Rect) {

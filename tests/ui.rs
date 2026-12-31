@@ -471,3 +471,47 @@ fn gears_are_drawn_and_driven() {
     let (p, q) = (b.iter().find(|b| b.id == gears[0].id).unwrap().spin, b.iter().find(|b| b.id == gears[1].id).unwrap().spin);
     assert!(p.abs() > 0.5 && p * q < 0.0, "{p} {q}");
 }
+
+#[test]
+fn keys_of_the_code_and_buttons() {
+    let mut h = start();
+    let a = app(&mut h);
+    a.doc.code = r#"let n = 0; let b = box(0, 0.5, 1, 1); show("Press space");
+on_step(|| { if pressed("space") { b.kick(0, 5); sound("pop"); show("Jump"); } if key("m") { show("M"); } });"#.into();
+    a.play(true);
+    h.run_steps(4);
+    // Space would stop it, and M would choose the motor.
+    h.key_down(Key::Space);
+    h.run_steps(3);
+    h.key_up(Key::Space);
+    h.run_steps(2);
+    let a = app(&mut h);
+    assert!(a.playing && a.words == "Jump", "{}", a.words);
+    let tool = a.tool;
+    h.key_down(Key::M);
+    h.run_steps(3);
+    h.key_up(Key::M);
+    h.run_steps(2);
+    let a = app(&mut h);
+    assert!(a.words == "M" && a.tool == tool);
+    a.play(false);
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::M);
+    assert!(app(&mut h).tool != tool);
+
+    // A thruster says which button it waits for.
+    let mut h = start();
+    let a = app(&mut h);
+    let id = a.doc.add(hexasim::model::Body { pos: Vec2::new(0.0, 1.0), ..Default::default() });
+    let link = a.doc.next;
+    a.doc.next += 1;
+    a.doc.links.push(hexasim::model::Link { id: link, kind: hexasim::model::Kind::Thruster { force: 5700.0, angle: 0.0, runs: hexasim::model::Runs::Button(1) }, a: id, b: None, pa: Vec2::ZERO, pb: Vec2::ZERO, breaks: None });
+    a.link = Some(link);
+    h.run_steps(4);
+    h.get_by_label_contains("No body is button 1 yet");
+    shot(&mut h, "button-none");
+    let a = app(&mut h);
+    a.doc.bodies.last_mut().unwrap().button = 1;
+    h.run_steps(4);
+    h.get_by_label_contains("Runs while something touches");
+}

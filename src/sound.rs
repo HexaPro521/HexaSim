@@ -76,10 +76,52 @@ impl Noise {
         }
     }
 }
-/// Plays the loudest few.
-pub fn say(all: &mut Vec<Noise>) {
+/// Sounds with names, for scripts.
+pub const NAMES: [&str; 13] = ["click", "pop", "coin", "wrong", "win", "lose", "wood", "steel", "stone", "rubber", "glass", "foam", "crash"];
+pub fn named(name: &str) -> Option<Vec<Tone>> {
+    let t = |start, from, to, len, loud, wave| Tone { start, from, to, len, loud, wave };
+    let row = |notes: &[f64], step: f64, last: f64, wave| notes.iter().enumerate().map(|(i, n)| t(i as f64 * step, *n, *n, if i + 1 == notes.len() { last } else { step * 1.3 }, 0.9, wave)).collect();
+    let hit = |kind| Noise { kind, size: 0.5, speed: 8.0, broken: false }.tones();
+    Some(match name {
+        "click" => vec![t(0.0, 1200.0, 1200.0, 0.04, 0.8, 0)],
+        "pop" => vec![t(0.0, 300.0, 900.0, 0.1, 0.9, 0)],
+        "coin" => row(&[987.8, 1318.5], 0.08, 0.4, 2),
+        "wrong" => row(&[220.0, 164.8], 0.18, 0.4, 2),
+        "win" => row(&[523.3, 659.3, 784.0, 1046.5], 0.12, 0.7, 1),
+        "lose" => row(&[392.0, 349.2, 311.1, 261.6], 0.2, 0.8, 1),
+        "wood" => hit(Stuff::Wood),
+        "steel" => hit(Stuff::Metal),
+        "stone" => hit(Stuff::Stone),
+        "rubber" => hit(Stuff::Rubber),
+        "glass" => hit(Stuff::Glass),
+        "foam" => hit(Stuff::Foam),
+        "crash" => Noise { kind: Stuff::Glass, size: 0.5, speed: 8.0, broken: true }.tones(),
+        _ => return None,
+    })
+}
+/// The pitch of a note such as C4, F#3 or Bb5.
+pub fn pitch(note: &str) -> Option<f64> {
+    let mut c = note.chars();
+    let step = match c.next()?.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let rest = c.as_str();
+    let (sharp, octave) = if let Some(r) = rest.strip_prefix('#') { (1, r) } else if let Some(r) = rest.strip_prefix('b') { (-1, r) } else { (0, rest) };
+    let octave: i32 = octave.parse().ok().filter(|o| (0..=8).contains(o))?;
+    Some(440.0 * 2f64.powf((octave * 12 + step + sharp - 57) as f64 / 12.0))
+}
+/// Plays the loudest few of the noises, and all tones.
+pub fn say(all: &mut Vec<Noise>, more: &mut Vec<Tone>) {
     all.sort_by(|a, b| b.loud().total_cmp(&a.loud()));
-    let tones: Vec<Tone> = all.drain(..).take(5).flat_map(|n| n.tones()).collect();
+    let mut tones = std::mem::take(more);
+    tones.extend(all.drain(..).take(5).flat_map(|n| n.tones()));
     if !tones.is_empty() {
         play(&tones);
     }
@@ -171,6 +213,16 @@ pub fn play(tones: &[Tone]) {
 mod tests {
     use super::*;
     use crate::model::MATERIALS;
+    #[test]
+    fn names_and_notes() {
+        for n in NAMES {
+            assert!(named(n).is_some_and(|t| !t.is_empty() && t.len() <= 8 && t.iter().all(|t| t.start + t.len < 2.0)), "{n}");
+        }
+        assert!(named("moo").is_none());
+        let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 0.1;
+        assert!(near(pitch("A4"), 440.0) && near(pitch("c4"), 261.63) && near(pitch("F#3"), 185.0) && near(pitch("Bb5"), 932.33));
+        assert!(pitch("H2").is_none() && pitch("C").is_none() && pitch("").is_none() && pitch("C99").is_none());
+    }
     #[test]
     fn everything_can_be_heard_and_ends() {
         let mut kinds = vec![];

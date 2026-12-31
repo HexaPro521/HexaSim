@@ -13,6 +13,7 @@ pub mod viewport;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use crate::sim::KEYS;
 use app::{App, Next, Tool};
 use eframe::egui::{self, Event, Frame, Key, KeyboardShortcut, Margin, Modifiers, Panel, ViewportCommand};
 
@@ -147,6 +148,7 @@ impl eframe::App for Gui {
 
 /// Runs shortcuts. Those without Ctrl only work while nothing is typed.
 fn keys(app: &mut App, ctx: &egui::Context) {
+    app.input.held = 0;
     let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
     let (ctrl, shift) = (Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT);
     if hit(shift, Key::S) {
@@ -204,7 +206,19 @@ fn keys(app: &mut App, ctx: &egui::Context) {
     // Before the letters, because these may be held.
     app.input.down = ctx.input(|i| i.key_down(Key::ArrowDown));
     (app.input.turn, app.input.up) = ctx.input(|i| ((i.key_down(Key::ArrowRight) as i32 - i.key_down(Key::ArrowLeft) as i32) as f32, i.key_down(Key::ArrowUp)));
-    let hit = |k| hit(Modifiers::NONE, k);
+    // Keys that the code asks for belong to the scene and do nothing else.
+    let mut own = vec![];
+    if app.playing {
+        for name in &KEYS[4..] {
+            if app.wants(name) && let Some(k) = Key::from_name(&(name[..1].to_uppercase() + &name[1..])) {
+                own.push(k);
+                if ctx.input(|i| i.key_down(k)) {
+                    app.input.held |= crate::sim::key(name).unwrap_or(0);
+                }
+            }
+        }
+    }
+    let hit = |k| !own.contains(&k) && hit(Modifiers::NONE, k);
     if hit(Key::Space) {
         app.play(!app.playing);
     }

@@ -15,6 +15,15 @@ const PULLERS: usize = 200;
 /// What moves farther away than this is gone.
 const EDGE: f32 = 3000.0;
 
+/// Keys with names for scripts. The arrow keys come first and are kept in `turn`, `up` and `down`.
+pub const KEYS: [&str; 42] = [
+    "left", "right", "up", "down", "space", "enter", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5",
+    "6", "7", "8", "9",
+];
+/// The bit of a key.
+pub fn key(name: &str) -> Option<u64> {
+    KEYS.iter().position(|k| *k == name).map(|i| 1 << i)
+}
 /// What the person does while it runs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
@@ -27,8 +36,17 @@ pub struct Input {
     pub down: bool,
     pub mouse: Vec2,
     pub press: bool,
+    /// The other keys that scripts can ask for, a bit for each of `KEYS`.
+    pub held: u64,
     /// The body under the finger or the pressed mouse.
     pub finger: Option<u64>,
+}
+
+impl Input {
+    /// All keys that are held.
+    pub fn keys(&self) -> u64 {
+        self.held | (self.turn < 0.0) as u64 | ((self.turn > 0.0) as u64) << 1 | (self.up as u64) << 2 | (self.down as u64) << 3
+    }
 }
 
 pub struct Sim {

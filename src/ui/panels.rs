@@ -224,7 +224,8 @@ fn degrees(ui: &mut Ui, name: &str, v: &mut f32) -> bool {
     }
     hit
 }
-fn runs(ui: &mut Ui, v: &mut Runs, key: &str) {
+/// `there`: which numbers of buttons the scene has.
+fn runs(ui: &mut Ui, v: &mut Runs, key: &str, there: &[bool; 10]) {
     row(ui, "Works", |ui| {
         ui.selectable_value(v, Runs::Always, "Always");
         ui.selectable_value(v, Runs::Keys, key);
@@ -234,11 +235,24 @@ fn runs(ui: &mut Ui, v: &mut Runs, key: &str) {
         }
     });
     if let Runs::Button(n) = v {
-        let mut k = *n as f32;
-        if num(ui, "Number", &mut k, "", 1.0..=9.0) {
-            *n = k.round() as u8;
-        }
+        whole(ui, "Which button", n, 1);
+        let t = match there.get(*n as usize) {
+            Some(true) => format!("Runs while something touches a body with the button number {n}."),
+            _ => format!("No body is button {n} yet. Click a body and set its Button number to {n}: this then runs while something touches it."),
+        };
+        ui.label(RichText::new(t).small().weak());
     }
+}
+/// The number of a button, 1 to 9. With `least` 0 there can be none.
+fn whole(ui: &mut Ui, name: &str, v: &mut u8, least: u8) -> bool {
+    let mut hit = false;
+    row(ui, name, |ui| {
+        let d = DragValue::new(v).speed(0.05).range(least..=9).update_while_editing(false).custom_formatter(|n, _| if n < 0.5 { "None".into() } else { format!("{n:.0}") });
+        let r = ui.add_sized([ui.available_width(), 22.0], d);
+        named(&r, name);
+        hit = r.changed();
+    });
+    hit
 }
 
 pub fn properties(app: &mut App, ui: &mut Ui) {
@@ -369,9 +383,9 @@ fn bodies(app: &mut App, ui: &mut Ui) {
     each(ui, &mut all, "Belt", " m/s", -20.0..=20.0, |b| &mut b.belt);
     if !ground {
         each(ui, &mut all, "Shatters at", " m/s", 0.0..=100.0, |b| &mut b.brittle);
-        let mut k = all[0].button as f32;
-        if num(ui, "Button", &mut k, "", 0.0..=9.0) {
-            all.iter_mut().for_each(|b| b.button = k.round() as u8);
+        let mut k = all[0].button;
+        if whole(ui, "Button number", &mut k, 0) {
+            all.iter_mut().for_each(|b| b.button = k);
         }
         if all[0].button > 0 {
             ui.label(RichText::new("Motors and thrusters that listen to this number work while something touches it. Fixed and without touching other things, it lets them through.").small().weak());
@@ -453,6 +467,7 @@ fn graph(app: &App, ui: &mut Ui, which: usize, name: &str, unit: &str) {
 }
 
 fn link(app: &mut App, ui: &mut Ui) {
+    let there = std::array::from_fn(|n| app.doc.bodies.iter().any(|b| b.button as usize == n));
     let Some(l) = app.link.and_then(|i| app.doc.links.iter_mut().find(|l| l.id == i)) else { return };
     head(ui, l.kind.name());
     match &mut l.kind {
@@ -461,7 +476,7 @@ fn link(app: &mut App, ui: &mut Ui) {
             if *motor {
                 num(ui, "Speed", speed, " turns/s", -50.0..=50.0);
                 num(ui, "Strength", torque, " Nm", 0.0..=1e9);
-                runs(ui, r, "Arrow keys");
+                runs(ui, r, "Arrow keys", &there);
             }
         }
         Kind::Weld { .. } => drop(ui.label(RichText::new("Holds both parts together.").weak())),
@@ -474,7 +489,7 @@ fn link(app: &mut App, ui: &mut Ui) {
         Kind::Thruster { force, angle, runs: r } => {
             num(ui, "Force", force, " N", 0.0..=1e9);
             degrees(ui, "Direction", angle);
-            runs(ui, r, "Up key");
+            runs(ui, r, "Up key", &there);
         }
         Kind::Laser { angle, color } => {
             degrees(ui, "Direction", angle);

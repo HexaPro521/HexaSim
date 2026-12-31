@@ -129,6 +129,7 @@ pub struct App {
     pub link: Option<u64>,
     /// What will be heard with the next picture.
     pub noises: Vec<crate::sound::Noise>,
+    pub tones: Vec<crate::sound::Tone>,
     pub trails: HashMap<u64, VecDeque<Vec2>>,
     /// Speed and height of the chosen body.
     pub graph: VecDeque<[f32; 2]>,
@@ -194,6 +195,7 @@ impl App {
             chosen: vec![],
             link: None,
             noises: vec![],
+            tones: vec![],
             trails: HashMap::new(),
             graph: VecDeque::new(),
             graph_of: None,
@@ -369,10 +371,19 @@ impl App {
             self.said.pop_front();
         }
         self.words = s.text();
+        // Off, or more than can be heard.
+        let t = s.tones();
+        if self.settings.sound && self.tones.len() < 64 {
+            self.tones.extend(t);
+        }
     }
     fn wrong(&mut self, f: Fault) {
         (self.fault, self.playing, self.script, self.sim) = (Some(f), false, None, None);
         (self.code, self.commands) = (true, false);
+    }
+    /// Whether the code of the running scene asks for this key.
+    pub fn wants(&self, key: &str) -> bool {
+        self.playing && self.script.is_some() && self.doc.code.contains(&format!("\"{key}\""))
     }
     pub fn started(&self) -> bool {
         self.start.is_some()
@@ -414,7 +425,7 @@ impl App {
                 self.behind = 0.0;
             }
         }
-        crate::sound::say(&mut self.noises);
+        crate::sound::say(&mut self.noises, &mut self.tones);
         // A short click lasts until the script has seen it.
         if any && !self.down {
             self.input.press = false;

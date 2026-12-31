@@ -3,7 +3,8 @@
 
 use crate::geom::{self, Vec2};
 use crate::model::*;
-use crate::sim::{Input, STEP};
+use crate::sim::{self, Input, STEP};
+use crate::sound::{self, Tone};
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, FuncArgs, Position};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -48,6 +49,10 @@ struct Ctx {
     input: Input,
     rng: u64,
     said: VecDeque<String>,
+    /// To be played.
+    tones: Vec<Tone>,
+    /// Keys that went down in this step.
+    fresh: u64,
     text: String,
     step: Vec<FnPtr>,
     hit: Vec<FnPtr>,
@@ -55,6 +60,32 @@ struct Ctx {
     timers: Vec<Timer>,
 }
 type Shared = Rc<RefCell<Ctx>>;
+
+impl Ctx {
+    /// Too many at once would only be noise.
+    fn play(&mut self, t: Vec<Tone>) {
+        if self.tones.len() + t.len() <= 32 {
+            self.tones.extend(t);
+        }
+    }
+    fn note(&mut self, n: &Dynamic, len: f64) -> R<()> {
+        let hz = if n.is_string() {
+            let t = n.to_string();
+            let Some(p) = sound::pitch(&t) else { return no(format!("\"{t}\" is not a note. Notes look like \"C4\", \"F#3\" or \"Bb5\"")) };
+            p
+        } else {
+            num(n)? as f64
+        };
+        if !(20.0..=10_000.0).contains(&hz) {
+            return no("A note has 20 to 10000 hertz");
+        }
+        self.play(vec![Tone { start: 0.0, from: hz, to: hz, len: len.clamp(0.02, 5.0), loud: 0.9, wave: 1 }]);
+        Ok(())
+    }
+}
+fn of_key(name: &str) -> R<u64> {
+    sim::key(&name.to_lowercase()).ok_or_else(|| "There are the keys \"left\", \"right\", \"up\", \"down\", \"space\", \"enter\", \"a\" to \"z\" and \"0\" to \"9\"".into())
+}
 
 pub struct Script {
     /// Work of the calls before in this step, of the present one, and how much there may be.
@@ -65,6 +96,8 @@ pub struct Script {
     steps: u64,
     touched: HashMap<(u64, u64), u64>,
     pressed: bool,
+    /// Keys that were held in the last step.
+    keys: u64,
 }
 
 /// All commands, for the help next to the code.
@@ -126,12 +159,15 @@ pub const COMMANDS: &[(&str, &[(&str, &str)])] = &[
     (
         "Ask and tell",
         &[
-            ("key(\"left\")", "Whether an arrow key is held: left, right, up, down"),
+            ("key(\"left\")", "Whether a key is held: left, right, up, down, space, enter, a to z, 0 to 9"),
+            ("pressed(\"space\")", "Only in the moment when the key goes down"),
             ("mouse_x()  mouse_y()", "Where the mouse is"),
             ("time()", "Seconds since the start"),
             ("random(1, 6)", "A number between the two, with a fraction"),
             ("distance(a, b)", "Between the middles of two bodies"),
             ("gravity(0, -9.81)", "Changes the gravity"),
+            ("sound(\"coin\")", "click, pop, coin, wrong, win, lose, wood, steel, stone, rubber, glass, foam or crash"),
+            ("note(\"C4\")  note(440, 0.5)", "A note by name or in hertz, and how many seconds it lasts"),
             ("show(\"Score: \" + n)", "Large words in the scene"),
             ("print(n)", "A line below the code"),
         ],
@@ -505,14 +541,20 @@ fn engine(ctx: &Shared) -> Engine {
         Ok(())
     });
     add!("key", |c, name: &str| -> bool {
-        let i = &c.input;
-        Ok(match name {
-            "left" => i.turn < 0.0,
-            "right" => i.turn > 0.0,
-            "up" => i.up,
-            "down" => i.down,
-            _ => return no("There are the keys \"left\", \"right\", \"up\" and \"down\""),
-        })
+        Ok(c.input.keys() & of_key(name)? != 0)
+    });
+    add!("pressed", |c, name: &str| -> bool { Ok(c.fresh & of_key(name)? != 0) });
+    add!("sound", |c, name: &str| -> () {
+        let Some(t) = sound::named(name) else { return no(format!("There is no sound \"{name}\". There are {}", sound::NAMES.join(", "))) };
+        c.play(t);
+        Ok(())
+    });
+    add!("note", |c, n: Dynamic| -> () {
+        c.note(&n, 0.3)
+    });
+    add!("note", |c, n: Dynamic, len: Dynamic| -> () {
+        let len = num(&len)?;
+        c.note(&n, len as f64)
     });
     add!("mouse_x", |c| -> f64 { Ok(c.input.mouse.x as f64) });
     add!("mouse_y", |c| -> f64 { Ok(c.input.mouse.y as f64) });
@@ -579,7 +621,7 @@ impl Script {
             let p = e.position();
             Fault { line: p.line(), text: e.err_type().to_string() }
         })?;
-        let mut s = Script { work, engine, ast, ctx, steps: 0, touched: HashMap::new(), pressed: input.press };
+        let mut s = Script { work, engine, ast, ctx, steps: 0, touched: HashMap::new(), pressed: input.press, keys: input.keys() };
         s.inside(doc, input, |s| s.engine.run_ast(&s.ast))?;
         s.work[2].set(CALL);
         Ok(s)
@@ -623,10 +665,13 @@ impl Script {
         hits.sort_unstable();
         let click = input.press && !self.pressed;
         self.pressed = input.press;
+        let fresh = input.keys() & !self.keys;
+        self.keys = input.keys();
         let time = now as f32 * STEP;
         let (step, hit, clicks, due) = {
             let c = &mut *self.ctx.borrow_mut();
             c.time = time;
+            c.fresh = fresh;
             let mut due = vec![];
             c.timers.retain_mut(|t| {
                 if t.at > time {
@@ -665,6 +710,10 @@ impl Script {
     pub fn text(&self) -> String {
         self.ctx.borrow().text.clone()
     }
+    /// Takes what is to be played.
+    pub fn tones(&self) -> Vec<Tone> {
+        std::mem::take(&mut self.ctx.borrow_mut().tones)
+    }
     /// Takes what was printed since the last time.
     pub fn said(&self) -> Vec<String> {
         self.ctx.borrow_mut().said.drain(..).collect()
@@ -695,6 +744,28 @@ mod tests {
             out.extend(s.said());
         }
         Ok((d, out, s.text()))
+    }
+    #[test]
+    fn keys_and_sounds() {
+        let mut d = Document::default();
+        let code = r#"on_step(|| { if key("a") { print("held"); } if pressed("space") { print("jump"); sound("coin"); note("A4", 0.5); } });"#;
+        let mut s = Script::start(code, &mut d, &Input::default(), 1).unwrap();
+        let mut held = |names: &[&str]| {
+            let input = Input { held: names.iter().map(|n| sim::key(n).unwrap()).sum(), ..Default::default() };
+            s.step(&mut d, &input, vec![]).unwrap();
+            (s.said().join(" "), s.tones().len())
+        };
+        assert_eq!(held(&["space"]), ("jump".into(), 3));
+        assert_eq!(held(&["space", "a"]), ("held".into(), 0));
+        assert_eq!(held(&[]), ("".into(), 0));
+        assert_eq!(held(&["space"]), ("jump".into(), 3));
+        assert_eq!(Input { turn: -1.0, down: true, ..Default::default() }.keys(), 0b1001);
+        assert!(wrong("sound(\"moo\");").text.contains("coin"));
+        assert!(wrong("note(\"H9\");").text.contains("C4"));
+        assert!(wrong("key(\"shift\");").text.contains("space"));
+        // A loop full of sounds stays bearable.
+        let s = Script::start("for i in 0..500 { sound(\"pop\"); }", &mut Document::default(), &Input::default(), 1).unwrap();
+        assert_eq!(s.tones().len(), 32);
     }
     fn wrong(code: &str) -> Fault {
         run(code, 0.2, Input::default()).map(|_| ()).unwrap_err()
