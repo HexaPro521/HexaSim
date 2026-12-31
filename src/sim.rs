@@ -442,6 +442,14 @@ mod tests {
         assert!(d.get(id).unwrap().pos.distance(Vec2::new(r, 0.0)) < 0.5, "{:?}", d.get(id));
     }
     #[test]
+    fn the_planets_keep_their_orbits() {
+        let mut d = crate::scenes::ALL.iter().find(|s| s.0 == "Planets").unwrap().1();
+        let far = |d: &Document| d.bodies[1..5].iter().map(|b| b.pos.length()).collect::<Vec<_>>();
+        let before = far(&d);
+        run(&mut d, 60.0, Input::default());
+        assert!(far(&d).iter().zip(&before).all(|(a, b)| (a - b).abs() < b * 0.05), "{:?} {before:?}", far(&d));
+    }
+    #[test]
     fn welds_hold_turned_bodies() {
         let mut d = Document::default();
         let a = d.add(Body { angle: 0.4, ..body(Form::Box { w: 2.0, h: 0.4 }, 0.0, 6.0) });

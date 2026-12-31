@@ -53,12 +53,17 @@ fn planets() -> Document {
     for (far, r, color, start) in [(3.2, 0.16, 8, 0.4), (4.8, 0.26, 0, 2.5), (6.6, 0.3, 5, 4.2), (9.2, 0.24, 1, 5.6)] {
         let at = Vec2::from_angle(start) * far;
         let id = ball(&mut d, at.x, at.y, r, color);
-        of(&mut d, id, 2).vel = Vec2::from_angle(start + FRAC_PI_2) * (pull / far).sqrt();
+        let b = of(&mut d, id, 5);
+        // Light and out of each other's way, so that every year is like the last.
+        (b.solid, b.density) = (false, 2.0);
+        b.vel = Vec2::from_angle(start + FRAC_PI_2) * (pull / far).sqrt();
         d.connect(Kind::Pen, at, Vec2::ZERO);
     }
     // A comet comes close and flies far out again.
     let id = ball(&mut d, -13.0, 0.0, 0.14, 4);
-    of(&mut d, id, 4).vel = v(0.0, (pull / 13.0).sqrt() * 0.62);
+    let b = of(&mut d, id, 4);
+    (b.solid, b.density) = (false, 2.0);
+    b.vel = v(0.0, (pull / 13.0).sqrt() * 0.62);
     d.connect(Kind::Pen, v(-13.0, 0.0), Vec2::ZERO);
     d
 }
