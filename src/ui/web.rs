@@ -16,6 +16,7 @@ extern "C" {
     fn download(name: &str, bytes: &[u8]);
     fn is_mac() -> bool;
     pub fn less_motion() -> bool;
+    pub fn play_tones(all: &[f64]);
     fn get_setting(key: &str) -> Option<String>;
     fn set_setting(key: &str, value: &str);
     fn set_state(title: &str, unsaved: bool);

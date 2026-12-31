@@ -95,3 +95,24 @@ addEventListener("keydown", (e) => {
 }, true);
 // The right button turns the view.
 addEventListener("contextmenu", (e) => e.preventDefault());
+
+// Sounds.
+let ac = null, voices = 0;
+export function play_tones(all) {
+  try { ac ??= new AudioContext() } catch { return }
+  ac.resume();
+  for (let i = 0; i + 5 < all.length && voices < 32; i += 6) {
+    const o = ac.createOscillator(), g = ac.createGain(), at = ac.currentTime + all[i], end = at + all[i + 3];
+    o.type = ["sine", "triangle", "square", "sawtooth"][all[i + 4]];
+    o.frequency.setValueAtTime(all[i + 1], at);
+    o.frequency.linearRampToValueAtTime(all[i + 2], end);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime([0.4, 0.4, 0.12, 0.2][all[i + 4]] * all[i + 5], at + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, end);
+    o.connect(g).connect(ac.destination);
+    voices++;
+    o.onended = () => { voices-- };
+    o.start(at);
+    o.stop(end);
+  }
+}

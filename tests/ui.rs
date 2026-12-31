@@ -11,6 +11,7 @@ use std::path::Path;
 type H = Harness<'static, Gui>;
 
 fn start() -> H {
+    hexasim::sound::SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut h = Harness::builder().with_step_dt(1.0 / 60.0).with_size(vec2(1280.0, 800.0)).wgpu().build_eframe(|cc| {
         let mut app = App::new(None);
         app.settings.motion = Some(false);

@@ -4,7 +4,9 @@
 use crate::geom::{self, Vec2};
 use crate::model::{Body, Document, Drop, Form, Kind, Runs};
 use std::f32::consts::{PI, TAU};
+use crate::sound::{Noise, QUIET};
 use rapier2d::prelude::*;
+use std::collections::HashSet;
 
 /// Seconds in one step.
 pub const STEP: f32 = 1.0 / 120.0;
@@ -41,6 +43,11 @@ pub struct Sim {
     pairs: Vec<[Gear; 2]>,
     /// The buttons that are touched now, a bit for each number.
     pub pressed: u16,
+    /// Whether to look for things that can be heard, and what was found.
+    pub listen: bool,
+    pub noises: Vec<Noise>,
+    /// Bodies that touch each other.
+    near: HashSet<(usize, usize)>,
 }
 
 /// A gear that is held by an axle. Two of them are coupled exactly, because many heavy teeth in a row
@@ -255,7 +262,7 @@ impl Sim {
             }
         }
         let drops = d.water.iter().map(|w| drop_body(w, d.air)).map(|(b, c)| world.insert(b, c).0).collect();
-        Sim { world, bodies, drops, motors, loads, pairs, pressed: 0 }
+        Sim { world, bodies, drops, motors, loads, pairs, pressed: 0, listen: false, noises: vec![], near: HashSet::new() }
     }
     /// Makes the teeth of coupled gears go equally fast, with the force that they put on each other.
     /// `back`: also brings them back to where they belong.
@@ -490,6 +497,9 @@ impl Sim {
         let broken: Vec<u64> = self.loads.iter().filter_map(|l| d.links.get(l.0).filter(|k| k.breaks.is_some_and(|b| l.2 > b))).map(|k| k.id).collect();
 
         let blows = self.blows(d, held);
+        if self.listen {
+            self.hear(d);
+        }
         let mut whole = broken.is_empty();
         d.links.retain(|l| !broken.contains(&l.id));
         for (b, h) in d.bodies.iter_mut().zip(&self.bodies) {
@@ -506,10 +516,12 @@ impl Sim {
         }
         for (id, at, by) in blows {
             let Some(old) = d.get(id).map(|b| b.vel) else { continue };
+            let sound = d.get(id).map(|b| Noise::new(b, 0.0, true));
             let pieces = d.shatter(id, at);
             if pieces.is_empty() {
                 continue;
             }
+            self.noises.extend(sound.filter(|_| self.listen));
             whole = false;
             // What broke it flies on, only slower, and takes the pieces along a little.
             let through = by.filter(|(i, _)| *i < d.bodies.len()).map(|(i, v)| {
@@ -532,6 +544,29 @@ impl Sim {
     }
 }
 impl Sim {
+    /// Bodies that began to touch in this step, fast enough. The document still has the speeds before it.
+    fn hear(&mut self, d: &Document) {
+        let mut near = HashSet::new();
+        for p in self.world.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()) {
+            let of = |c| self.world.colliders.get(c).map(|c| ((c.user_data as usize).wrapping_sub(1), c));
+            let (Some((a, ca)), Some((b, _))) = (of(p.collider1), of(p.collider2)) else { continue };
+            let (Some(x), Some(y)) = (d.bodies.get(a), d.bodies.get(b)) else { continue };
+            let pair = (a.min(b), a.max(b));
+            // A form can have several parts.
+            if !near.insert(pair) || self.near.contains(&pair) {
+                continue;
+            }
+            let Some((m, c)) = p.find_deepest_contact() else { continue };
+            let at = ca.position() * c.local_p1;
+            let n = ca.position().rotation * m.local_n1;
+            let speed = |b: &Body| if b.fixed || b.ground() { Vec2::ZERO } else { b.vel + (at - b.pos).perp() * b.spin };
+            let speed = (speed(x) - speed(y)).dot(n).abs();
+            if speed > QUIET {
+                self.noises.extend([x, y].into_iter().filter(|b| !b.ground()).map(|b| Noise::new(b, speed, false)));
+            }
+        }
+        self.near = near;
+    }
     /// Brittle bodies that were hit too hard in this step: which, where, and what flew into it, with its place
     /// in the list and its speed before. The document still has the speeds before the step.
     fn blows(&self, d: &Document, held: Option<(usize, Vec2)>) -> Vec<(u64, Vec2, Option<(usize, Vec2)>)> {
@@ -573,6 +608,7 @@ fn near(p: Vec2) -> bool {
 mod tests {
     use super::*;
     use crate::model::{COLORS, MATERIALS};
+    use crate::sound::Stuff;
 
     fn run(d: &mut Document, seconds: f32, input: Input) {
         let mut s = Sim::new(d);
@@ -587,6 +623,31 @@ mod tests {
     }
     const HINGE: Kind = Kind::Hinge { motor: false, speed: 1.0, torque: 0.0, runs: Runs::Always };
 
+    #[test]
+    fn what_falls_can_be_heard() {
+        let mut d = Document { air: 0.0, ..Default::default() };
+        d.add(Body { density: 7800.0, bounce: 0.2, ..body(Form::Circle { r: 0.5 }, 0.0, 3.0) });
+        let mut s = Sim::new(&d);
+        s.listen = true;
+        let mut all = vec![];
+        for _ in 0..(6.0 / STEP) as usize {
+            s.step(&mut d, &Input::default());
+            all.append(&mut s.noises);
+        }
+        // Once hard, then a few times more gently, then it lies still.
+        assert!((1..=4).contains(&all.len()), "{all:?}");
+        assert!(all[0].kind == Stuff::Metal && (all[0].speed - 7.0).abs() < 0.3, "{:?}", all[0]);
+        assert!(all.windows(2).all(|w| w[1].speed < w[0].speed));
+        // Glass goes to pieces.
+        let mut d = Document::default();
+        d.add(Body { brittle: 4.0, ..body(Form::Circle { r: 0.5 }, 0.0, 6.0) });
+        let mut s = Sim::new(&d);
+        s.listen = true;
+        while s.step(&mut d, &Input::default()) {
+            assert!(d.bodies.iter().any(|b| b.pos.y > 0.2));
+        }
+        assert!(s.noises.iter().any(|n| n.broken));
+    }
     #[test]
     fn things_fall_like_in_a_book() {
         let mut d = Document { air: 0.0, ..Default::default() };

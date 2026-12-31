@@ -25,6 +25,7 @@ A physics sandbox for Windows, Android and the browser, written in Rust: draw th
   marks the line with a mistake and lists all commands. Code can only touch its own scene, and is stopped if it never ends.
 - **Eighteen ready-made scenes**, such as dominoes, a car, a rocket and a boat. Four show what code can do: two games, fireworks and a factory.
 - **Files**: its own `.hexasim`. Undo for 200 steps; unsaved work is stored every 30 seconds and offered after a crash.
+- **Sounds**: collisions can be heard. Metal rings, wood knocks, glass shatters, and large things sound deeper. **View > Sounds** turns them off.
 
 Press F1 for the mouse and keys.
 

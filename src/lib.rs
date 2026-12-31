@@ -5,4 +5,5 @@ pub mod model;
 pub mod scenes;
 pub mod script;
 pub mod sim;
+pub mod sound;
 pub mod ui;

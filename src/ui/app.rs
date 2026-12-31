@@ -29,10 +29,11 @@ pub struct Settings {
     /// Positions jump to the grid while drawing and moving.
     pub snap: bool,
     pub arrows: bool,
+    pub sound: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { dark: Some(true), motion: None, grid: true, snap: false, arrows: false }
+        Settings { dark: Some(true), motion: None, grid: true, snap: false, arrows: false, sound: true }
     }
 }
 
@@ -126,6 +127,8 @@ pub struct App {
     pub act: Option<Act>,
     pub chosen: Vec<u64>,
     pub link: Option<u64>,
+    /// What will be heard with the next picture.
+    pub noises: Vec<crate::sound::Noise>,
     pub trails: HashMap<u64, VecDeque<Vec2>>,
     /// Speed and height of the chosen body.
     pub graph: VecDeque<[f32; 2]>,
@@ -190,6 +193,7 @@ impl App {
             act: None,
             chosen: vec![],
             link: None,
+            noises: vec![],
             trails: HashMap::new(),
             graph: VecDeque::new(),
             graph_of: None,
@@ -410,6 +414,7 @@ impl App {
                 self.behind = 0.0;
             }
         }
+        crate::sound::say(&mut self.noises);
         // A short click lasts until the script has seen it.
         if any && !self.down {
             self.input.press = false;
@@ -418,7 +423,10 @@ impl App {
     /// One step of the simulation.
     pub fn step(&mut self) {
         let sim = self.sim.get_or_insert_with(|| Sim::new(&self.doc));
-        if !sim.step(&mut self.doc, &self.input) {
+        sim.listen = self.settings.sound;
+        let whole = sim.step(&mut self.doc, &self.input);
+        self.noises.append(&mut sim.noises);
+        if !whole {
             self.sim = None;
             self.forget();
         }
